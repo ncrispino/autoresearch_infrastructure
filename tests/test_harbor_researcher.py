@@ -112,6 +112,8 @@ def test_native_harbor_researcher_dispatches_to_recorder_without_custom_agent(tm
     isolation = json.loads(config.environment.extra_docker_compose[0].read_text())["services"]["main"]
     assert isolation["read_only"] and isolation["cap_drop"] == ["ALL"]
     assert isolation["security_opt"] == ["no-new-privileges:true"]
+    assert "/logs:rw,nosuid,size=128m,mode=1777" in isolation["tmpfs"]
+    assert "/logs" not in mounts
     assert isolation["environment"]["AUTORESEARCH_SOCKET"] == "/run/autoresearch/controller.sock"
     assert config.verifier.disable is True and config.n_attempts == config.n_concurrent_trials == 1
     assert config.retry.max_retries == 0

@@ -35,7 +35,8 @@ Run settings have four tables:
 The agent containers have a read-only root file system and no added privileges.
 The researcher can write to `/workspace` and `/tmp`. It reads the task's context
 at `/context` and earlier candidates at `/history`. Graders, the ledger and the
-Docker socket stay on the host.
+Docker socket stay on the host. Harbor writes agent logs to an isolated temporary
+`/logs` mount so agent setup can run with the read-only root.
 
 ## Configure the agents
 

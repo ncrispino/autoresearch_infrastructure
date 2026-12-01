@@ -124,11 +124,13 @@ def run_filesystem_agent(
     environment = {"HOME": "/tmp"}
     if recorder is not None:
         environment["AUTORESEARCH_SOCKET"] = "/run/autoresearch/controller.sock"
+    # Harbor creates /logs/agent during setup, before the researcher starts.
     write_json(isolation, {"services": {"main": {
         "user": f"{os.getuid()}:{os.getgid()}",
         "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
         "pids_limit": 512, "init": True, "environment": environment,
-        "tmpfs": ["/tmp:rw,nosuid,size=1g,mode=1777", "/installed-agent:rw,nosuid,size=128m,mode=1777"],
+        "tmpfs": ["/tmp:rw,nosuid,size=1g,mode=1777", "/installed-agent:rw,nosuid,size=128m,mode=1777",
+                  "/logs:rw,nosuid,size=128m,mode=1777"],
     }}})
     mounts = []
     for source, target in readonly.items():
