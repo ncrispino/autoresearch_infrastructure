@@ -209,6 +209,19 @@ def test_function_requires_registered_metrics_and_bad_directions_fail_early(tmp_
         ari.Objective(lambda x, y: x + y)
 
 
+def test_score_ceiling_requires_a_finite_maximized_objective():
+    objective = ari.Objective(QUALITY, score_ceiling=1)
+    assert objective.score_ceiling == 1.0
+    assert objective.identity()["score_ceiling"] == 1.0
+    for ceiling in (True, "1", float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="Score ceiling"):
+            ari.Objective(QUALITY, score_ceiling=ceiling)
+    with pytest.raises(ValueError, match="maximized"):
+        ari.Objective(LENGTH, score_ceiling=0)
+    with pytest.raises(ValueError, match="tie-breakers"):
+        ari.Objective(QUALITY, tie_breakers=(COST,), score_ceiling=1)
+
+
 def test_constraint_only_metric_and_explicit_tie_breaker(tmp_path):
     budget = ari.Metric("budget", maximum=2)
 

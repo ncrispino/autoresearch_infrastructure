@@ -28,6 +28,7 @@ def validity(candidate, context):
 
 
 def evaluate(candidate, context):
+    assert context.candidate_id == candidate.parent.name
     return ari.Evaluation({ERROR: abs(10 - json.loads((candidate / "value.json").read_text()))})
 
 
@@ -41,6 +42,11 @@ def task(run):
     )
 '''
 AGENT = 'name = "codex"\nmodel_name = "openai/fixture"\n'
+MAX_TASK = (TASK
+    .replace('ERROR = ari.Metric("error", "min")', 'ERROR = ari.Metric("success")')
+    .replace('abs(10 - json.loads((candidate / "value.json").read_text()))',
+             '1 if json.loads((candidate / "value.json").read_text()) == 10 or context.repeat == 1 else 0')
+    .replace('objective=ERROR,', 'objective=ari.Objective(ERROR, score_ceiling=1.0),'))
 
 
 @pytest.fixture
@@ -231,6 +237,58 @@ def test_researchers_propose_from_the_selected_candidate_until_starts_run_out(ex
         # Running again spends nothing more.
         again = launch.run_researchers(run)
         assert again["starts"] == {"researcher": 3} and len(prompts) == 3 and again["proposals"] == []
+
+
+def test_research_stops_at_a_score_ceiling_only_after_all_required_repeats(example, monkeypatch):
+    (example.directory / "task.py").write_text(MAX_TASK)
+    prompts = fake_researcher(monkeypatch, [5, 10, 9])
+    settings = example.settings(
+        f"reviewer = false\n[limits]\ncandidates = 4\nevaluations = 12\nrepeats = 3\n[researcher]\n{AGENT}"
+    )
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+        assert summary["stopped"] == "objective ceiling reached"
+        assert [row["score"] for row in summary["candidates"]] == [1 / 3, 1 / 3, 1]
+        assert summary["selected"] == "candidate-0003"
+        assert summary["budget"]["evaluations"]["used"] == 9
+        assert summary["starts"] == {"researcher": 2}
+        assert len(prompts) == 2
+        resumed = launch.run_researchers(run)
+        assert resumed["stopped"] == "objective ceiling reached"
+        assert resumed["starts"] == {"researcher": 2} and resumed["proposals"] == []
+
+
+def test_a_perfect_baseline_uses_no_researcher_start(example, monkeypatch):
+    (example.directory / "task.py").write_text(MAX_TASK)
+    (example.directory / "seed/value.json").write_text("10")
+    prompts = fake_researcher(monkeypatch, [5])
+    settings = example.settings(
+        f"reviewer = false\n[limits]\ncandidates = 3\nevaluations = 9\nrepeats = 3\n[researcher]\n{AGENT}"
+    )
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert summary["stopped"] == "objective ceiling reached"
+    assert summary["selected"] == "candidate-0001"
+    assert summary["budget"]["evaluations"]["used"] == 3
+    assert summary["starts"] == {"researcher": 0} and prompts == []
+
+
+def test_an_ineligible_ceiling_score_does_not_stop_research(example, monkeypatch):
+    (example.directory / "task.py").write_text(MAX_TASK.replace(
+        'ari.Metric("success")', 'ari.Metric("success", maximum=0.5, bounds_scope="mean")'))
+    prompts = fake_researcher(monkeypatch, [10, 5])
+    settings = example.settings(
+        f"reviewer = false\n[limits]\ncandidates = 3\nevaluations = 9\nrepeats = 3\n[researcher]\n{AGENT}"
+    )
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert summary["stopped"] == "researcher starts used"
+    assert summary["candidates"][1]["score"] == 1
+    assert summary["selected"] == "candidate-0001"
+    assert summary["starts"] == {"researcher": 2} and len(prompts) == 2
 
 
 def test_a_failed_researcher_is_charged_and_the_next_one_continues(example, monkeypatch):

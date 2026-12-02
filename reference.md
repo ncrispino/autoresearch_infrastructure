@@ -304,11 +304,13 @@ objective = ari.Objective(score, tie_breakers=(LATENCY,), metrics=(QUALITY, TOKE
 `ari.Metric(name, direction="max", minimum=None, maximum=None, bounds_scope="each")`
 declares one measurement and, optionally, a bound on it.
 
-`ari.Objective(score, direction=None, tie_breakers=(), description="", metrics=None)`
+`ari.Objective(score, direction=None, tie_breakers=(), description="", metrics=None, score_ceiling=None)`
 ranks candidates. `score` is a metric, or a function of the metric values that
 returns one finite number. A function is maximized unless `direction="min"`. When
 scores tie, the tie-breaker metrics decide in order. A bare `Metric` works as an
-objective.
+objective. Set `score_ceiling` to a known maximum to stop automated search
+after a valid, feasible candidate completes all required repeats at that
+score. A ceiling requires a maximized objective without tie-breakers.
 
 `metrics` lists every metric the evaluator returns. Pass it when `score` is a
 function, or when the evaluator returns metrics that the score and the
@@ -439,6 +441,7 @@ and repeat.
 | --- | --- |
 | `task`, `condition`, `repeat` | The case name, the condition name and the repeat number, from 1. |
 | `artifacts` | An empty directory for files to keep with this evaluation. |
+| `candidate_id` | The controller-assigned ID of this submission. Distinct submissions keep distinct IDs even when their files have the same hash. |
 | `candidate_hash`, `contract_hash` | Hashes of the candidate's files and of the experiment setup. |
 
 | `ari.Evaluation` field | Meaning |

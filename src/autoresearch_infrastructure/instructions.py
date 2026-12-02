@@ -127,6 +127,11 @@ def task_facts(objective: Metric | Objective, seed_files: list[str], *, cases: i
         f"Starting files: {shown}.",
         f"Score: `{score}`. {better(objective.direction)}.",
     ]
+    if objective.score_ceiling is not None:
+        facts.append(
+            "Research stops after a fully measured, eligible candidate scores "
+            f"at least {objective.score_ceiling:g}."
+        )
     if objective.tie_breakers:
         ties = ", then ".join(f"`{m.name}` ({better(m.direction).lower()})" for m in objective.tie_breakers)
         facts.append(f"When scores tie: {ties}.")

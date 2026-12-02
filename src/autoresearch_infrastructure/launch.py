@@ -281,8 +281,20 @@ def run_researchers(run: OpenRun) -> dict:
 
 
 def _exhausted(run: OpenRun, panel: int) -> str | None:
-    """Name the budget that prevents another proposal, or None when one more fits."""
+    """Name a completed objective or exhausted budget, or allow another proposal."""
     research, ledger = run.research, run.ledger
+    ceiling = research.objective.score_ceiling
+    selected = research.selected
+    if ceiling is not None and selected is not None:
+        evidence = research.evidence(selected)
+        if (evidence.get("validity", {}).get("verdict") == "valid"
+                and evidence.get("evaluation") == "completed"
+                and evidence.get("task_completed") is True
+                and evidence.get("feasible") is True
+                and evidence.get("total_repeats", 0) >= run.settings.repeats
+                and evidence.get("score") is not None
+                and evidence["score"] >= ceiling):
+            return "objective ceiling reached"
     if ledger.remaining("researcher") < 1:
         return "researcher starts used"
     if research.proposals >= run.settings.limits.max_candidates:
