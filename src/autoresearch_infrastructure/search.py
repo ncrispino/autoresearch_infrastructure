@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .coding_agent import native_agent_cost
 from .persistence import write_json
+from .research import DuplicateCandidateError
 
 RESEARCHER_PROTOCOL = Template(Path(__file__).with_name("researcher-protocol.md").read_text())
 
@@ -44,9 +45,15 @@ class SingleSubmissionRecorder:
         ):
             raise ValueError("Record a nonempty hypothesis and mechanism")
         self.submitted = True
-        return self.research.dispatch_record_candidate(
-            session_id, {**arguments, "parent_id": self.parent_id, "total_repeats": self.repeats}
-        )
+        try:
+            return self.research.dispatch_record_candidate(
+                session_id, {**arguments, "parent_id": self.parent_id, "total_repeats": self.repeats}
+            )
+        except DuplicateCandidateError:
+            # Nothing was saved, so the researcher may edit and try again in
+            # this same charged invocation.
+            self.submitted = False
+            raise
 
 
 def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledger, context: Path) -> dict:

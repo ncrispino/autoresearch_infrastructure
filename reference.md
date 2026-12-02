@@ -218,7 +218,11 @@ source file, which a REPL does not have.
 `record_candidate(candidate="workspace", total_repeats=1, parent_id=None, proposal=None)`
 saves it as the next candidate, checks validity and evaluates every case.
 `parent_id` names the candidate the edit started from and is used for the saved
-diff. `proposal` is a dictionary of your notes, such as a hypothesis.
+diff. `proposal` is a dictionary of your notes, such as a hypothesis. If the
+submitted files exactly match any saved candidate, ARI reports that candidate's
+ID and rejects the duplicate before using a candidate slot or evaluation.
+Edit the workspace to make a new candidate, or pass the saved candidate's ID
+to continue its incomplete evaluations.
 
 | Result key | Meaning |
 | --- | --- |
@@ -271,8 +275,10 @@ retries evaluations that failed or were interrupted.
 ### Resume
 
 Open the same output with the same setup to continue. Completed evaluations are
-reused. `record_candidate()` with no ID always saves a new candidate, so a script
-that resumes should read `research.candidates` first.
+reused. `record_candidate()` with no ID submits the current workspace as a new
+candidate and rejects it if its files match an existing one. A script that
+resumes should read `research.candidates` and pass an existing ID when it means
+to continue that candidate's incomplete evaluations.
 
 The setup is the objective, metrics, limits, cases, conditions, starting files,
 `evaluation_config`, the source files of the evaluator and validity functions, the

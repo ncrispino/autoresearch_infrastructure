@@ -92,8 +92,10 @@ ari run examples/curve-fitting --image <image-id> --output runs/curve
 container holding a copy of the best candidate so far. The researcher edits the
 copy and submits it through one tool, `record_candidate`. ARI saves the
 submission, has it reviewed, evaluates it, and returns the result to the
-researcher. This repeats until a limit in the settings is reached. A task can
-also declare a known maximum with `ari.Objective(metric_or_score,
+researcher. Submitting files identical to an earlier candidate, including the
+baseline, returns an error before using a candidate slot or evaluation; the
+researcher can edit and try again. This repeats until a limit in the settings
+is reached. A task can also declare a known maximum with `ari.Objective(metric_or_score,
 score_ceiling=1.0)`; then the search stops when a valid, fully measured
 candidate reaches that score. Every configured case and repeat still runs for
 that candidate. Running the command again continues only if work remains.

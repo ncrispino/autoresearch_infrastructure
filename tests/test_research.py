@@ -4,6 +4,8 @@ import pytest
 
 from autoresearch_infrastructure import Evaluation, Limits, Metric, Objective, Research, Validity
 from autoresearch_infrastructure.persistence import write_json
+from autoresearch_infrastructure.research import DuplicateCandidateError
+from autoresearch_infrastructure.search import SingleSubmissionRecorder
 from autoresearch_infrastructure.viewer import build_index, write_html_preview
 
 QUALITY = Metric("quality")
@@ -46,6 +48,40 @@ def make(tmp_path, *, evaluator=evaluate, validator=validity, limits=None, confi
 def submit(research, value, **kwargs):
     (research.workspace / "number").write_text(value)
     return research.record_candidate(**kwargs)
+
+
+def test_duplicate_submission_keeps_budget_and_allows_same_start_correction(tmp_path):
+    research = make(tmp_path)
+    baseline = research.record_candidate(total_repeats=2)
+    assert baseline["candidate_id"] == "candidate-0001"
+    assert research.state["solver_trial_starts"] == 2
+
+    with pytest.raises(DuplicateCandidateError, match="identical to candidate-0001"):
+        research.record_candidate(total_repeats=2)
+    assert research.proposals == 1
+    assert research.state["solver_trial_starts"] == 2
+
+    recorder = SingleSubmissionRecorder(research, baseline["candidate_id"], 2)
+    proposal = {"hypothesis": "Better quality", "mechanism": "Change the number"}
+    arguments = {"candidate": "workspace", "proposal": proposal}
+    with pytest.raises(DuplicateCandidateError, match="candidate-0001"):
+        recorder.dispatch_record_candidate("research", arguments)
+    assert not recorder.submitted
+    assert research.proposals == 1
+    (research.workspace / "number").write_text("2")
+    changed = recorder.dispatch_record_candidate("research", arguments)
+    assert recorder.submitted
+    assert changed["candidate_id"] == "candidate-0002"
+    assert research.proposals == 2
+    assert research.state["solver_trial_starts"] == 4
+
+    research.reset_workspace(baseline["candidate_id"])
+    with pytest.raises(DuplicateCandidateError, match="candidate-0001"):
+        research.record_candidate(total_repeats=2)
+    assert research.proposals == 2
+    assert research.record_candidate(baseline["candidate_id"], total_repeats=2)[
+        "candidate_id"] == baseline["candidate_id"]
+    assert research.state["solver_trial_starts"] == 4
 
 
 def test_record_lineage_validity_metrics_constraints_completion_and_viewer(tmp_path):

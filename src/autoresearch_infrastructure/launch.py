@@ -231,7 +231,8 @@ def check_run(run: OpenRun) -> dict:
 def record_workspace(run: OpenRun) -> dict:
     """Save the current workspace as a candidate, then review and evaluate it.
 
-    Every call saves a new candidate, including when the workspace is unchanged.
+    Identical files are rejected before a new candidate or evaluation is used.
+    Resume an existing candidate by ID through ``Research.record_candidate``.
     """
     repeats = run.settings.repeats
     # The workspace was last saved as the newest candidate, so that is this one's parent.

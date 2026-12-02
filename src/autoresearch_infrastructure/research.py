@@ -42,6 +42,10 @@ _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 BASELINE = "candidate-0001"
 
 
+class DuplicateCandidateError(ValueError):
+    """A new submission has the same evaluated files as an existing candidate."""
+
+
 @dataclass(frozen=True)
 class EvaluationArtifact:
     """Integrity-checked public and optional trusted-private attempt evidence."""
@@ -58,10 +62,11 @@ class EvaluationArtifact:
 class Research(EvaluationLifecycle):
     """A frozen objective, evaluator and validity check over one set of starting files.
 
-    Edit ``workspace``, then call ``record_candidate()``. Each call saves the files
-    as a new candidate, checks validity, and evaluates every task, condition and
-    repeat. Reopening the same output with the same setup resumes it; a changed
-    setup needs a fresh output.
+    Edit ``workspace``, then call ``record_candidate()``. A new file snapshot
+    becomes a candidate, is checked for validity, and is evaluated on every
+    task, condition and repeat. A snapshot identical to an existing candidate
+    is rejected. Reopening the same output with the same setup resumes it; a
+    changed setup needs a fresh output.
 
     One process writes an output at a time. The evaluator and validity callbacks
     are trusted Python: this class never imports or runs candidate files, so an
@@ -498,13 +503,20 @@ class Research(EvaluationLifecycle):
         parent = self._candidate_payload(_SESSION, parent_id)
         ignored = []
         payload = snapshot(self.workspace, ignored)
+        source_hash = digest(payload)
+        for existing_id, existing in session["candidates"].items():
+            if existing["source_hash"] == source_hash:
+                self.candidate_files(existing_id)
+                raise DuplicateCandidateError(
+                    f"Candidate files are identical to {existing_id}; edit them before submitting"
+                )
         session["new_proposals"] += 1
         candidate = f"candidate-{session['new_proposals']:04d}"
         record = {
             "id": candidate,
             "parent_id": parent_id,
             "proposal": proposal,
-            "source_hash": digest(payload),
+            "source_hash": source_hash,
             "scope": list(self.tasks),
             "status": "proposed",
             "created_at": time.time(),
