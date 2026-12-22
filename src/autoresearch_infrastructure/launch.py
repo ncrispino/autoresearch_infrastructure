@@ -606,7 +606,6 @@ def run_researchers(run: OpenRun) -> dict:
                     raise StopIteration(blocked)
                 following = research.selected or BASELINE
                 reset_candidate(research, following)
-                view(following)  # refreshes a filtered /history in place
                 return following
 
             start, history, manifest = view(parent)
@@ -618,7 +617,8 @@ def run_researchers(run: OpenRun) -> dict:
                     raise ValueError("A presenter must return the prompt text")
                 proposals.append({"parent_id": parent, **propose(
                     research, agent, prompt, parent_id=parent, repeats=repeats, ledger=ledger,
-                    context=run.context, history=history,
+                    context=run.context, history=history or research.root / "history",
+                    refresh=lambda: view(parent),  # rebuilds the view in place
                     retain=inputs.environment.workspace == "keep",
                     submissions=start.submissions, advance=advance, candidate=candidate_path(start),
                     record={**manifest, "presenter": _identity(run.task.presenter) or "default",

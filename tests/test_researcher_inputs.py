@@ -9,6 +9,7 @@ import pytest
 from autoresearch_infrastructure import launch
 from autoresearch_infrastructure.inputs import Environment, Memory, ResearcherInputs, Start, present
 from autoresearch_infrastructure.instructions import Instructions
+from autoresearch_infrastructure.search import _COMPACT as COMPACT
 from autoresearch_infrastructure.search import _ONE_SUBMISSION as ONE_SUBMISSION
 from autoresearch_infrastructure.search import RESEARCHER_PROTOCOL
 
@@ -81,6 +82,7 @@ def fixture_agent(monkeypatch, *, fail_on=()):
             recorder.dispatch_record_candidate("research", {
                 "candidate": "workspace", "proposal": {"hypothesis": "Closer", "mechanism": "Next value"},
             })
+            seen[-1].after = [c["id"] for c in json.loads((Path(history) / "index.json").read_text())["candidates"]]
 
     monkeypatch.setattr("autoresearch_infrastructure.coding_agent.CodingAgent", FixtureAgent)
     return seen
@@ -104,7 +106,8 @@ def test_default_inputs_keep_the_standard_prompt_and_record_each_start(example, 
     assert summary["status"] == "completed" and len(seen) == 3
     plan = json.loads((example.output / "plan.json").read_text())
     assert plan["inputs"] == {"memory": {"history": "all", "preload": None, "conversations": 0,
-                                         "conversation_mode": "files", "log": False, "summarize": None},
+                                         "conversation_mode": "files", "log": False, "summarize": None,
+                                         "layout": "compact"},
                               "environment": {"harbor": None, "workspace": "keep", "candidate_at": None},
                               "presenter": "default",
                               "transforms": [], "original_instructions": None,
@@ -114,16 +117,18 @@ def test_default_inputs_keep_the_standard_prompt_and_record_each_start(example, 
     standard = plan["instructions"].rstrip() + "\n\n" + RESEARCHER_PROTOCOL.substitute(
         parent_id="candidate-0001", repeats=1, memory_rows="",
         parent_evidence="Read its evidence at `/history/candidates/candidate-0001/` before editing.",
-        after_recording=ONE_SUBMISSION,
+        after_recording=ONE_SUBMISSION, history_row=COMPACT[0], evidence_guide=COMPACT[1],
         context_row="| `/context/` | Read-only task material. |\n", readonly="`/context` and `/history` are",
         candidate_row="| `/workspace/candidate/` | Your editable solution, copied from `candidate-0001`. Only this "
                       "directory is submitted. |\n")
     assert "Stop\n  there, even if it is invalid" in standard and "$" not in standard
     assert seen[0].mounts == ["/context", "/history"]  # this task passes a context file
     assert seen[0].prompt == standard
-    assert "candidates/candidate-0001/snapshot/value.json" in seen[0].files
+    assert seen[0].files == ["candidates/candidate-0001/" + name for name in (
+        "diff.patch", "scores.json", "snapshot/value.json", "validity.json")] + ["index.json"]
+    assert seen[0].after == ["candidate-0001", "candidate-0002"]  # its own submission is there to read
     records = inputs_records(example.output)
-    assert [r["history"]["view"] for r in records] == ["canonical"] * 3
+    assert [r["history"]["view"] for r in records] == ["full"] * 3
     assert sorted(records[2]["history"]["candidates"]) == ["candidate-0001", "candidate-0002", "candidate-0003"]
     prompt_file = next((example.output / "research/sessions/research/agent/inputs").glob("*/prompt.md"))
     assert prompt_file.read_text() in {s.prompt for s in seen}
