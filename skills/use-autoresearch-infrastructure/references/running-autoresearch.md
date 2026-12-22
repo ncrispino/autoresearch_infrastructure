@@ -39,7 +39,8 @@ The agent containers have a read-only root file system and no added privileges.
 The researcher can write to `/workspace` and `/tmp`. It reads the task's context
 at `/context` and earlier candidates at `/history`: each has a `validity.json` and a
 `scores.json`. Graders, the ledger and the
-Docker socket stay on the host.
+Docker socket stay on the host. `/logs` is also writable, for the logs agents
+write while they start. Only Harbor's own log directories in it are kept.
 
 ## Configure the agents
 
