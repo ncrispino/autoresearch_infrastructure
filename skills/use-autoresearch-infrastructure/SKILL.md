@@ -147,7 +147,7 @@ tables:
 
 | Table | Holds |
 | --- | --- |
-| `[limits]` | `candidates`, `evaluations`, `repeats`, `parallel` and `retries` |
+| `[limits]` | `candidates`, `evaluations`, `repeats` and `parallel` |
 | `[researcher]` | The agent that proposes candidates |
 | `[reviewer]` | The agent that judges candidates. It defaults to the researcher's agent. |
 | `[task]` | Values the task reads, such as the solver in `[task.solver]` |

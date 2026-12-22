@@ -17,7 +17,7 @@ Run settings have four tables:
 
 | Table | Holds |
 | --- | --- |
-| `[limits]` | `candidates`, `evaluations`, `repeats`, `parallel` and `retries` |
+| `[limits]` | `candidates`, `evaluations`, `repeats` and `parallel` |
 | `[researcher]` | The agent that proposes candidates. Leave it out to propose them yourself with `ari record`. |
 | `[reviewer]` | The agent that judges each candidate against the task's instructions |
 | `[task]` | Values the task reads, such as the solver in `[task.solver]` |
@@ -94,7 +94,6 @@ the number of proposals you want and `C` the number of cases.
 | `evaluations` | At least `candidates × C × repeats` |
 | `repeats` | How many times each candidate is measured on each case. The default is 1. |
 | `parallel` | How many evaluations run at a time. The default is 1. |
-| `retries` | How many times an evaluation that failed is tried again. The default is 0. Each try uses one of `evaluations`. |
 
 ```toml
 [limits]             # the baseline plus two proposals, on one case

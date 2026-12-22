@@ -639,10 +639,6 @@ def run_researchers(run: OpenRun) -> dict:
 
 def _check_baseline(research: Research, measure_rejected: bool) -> None:
     """Raise unless researchers may start from the baseline."""
-    if research.config.evaluation_retries and research.evidence(BASELINE).get("task_completed") is False:
-        # Asking for retries says that an unfinished measurement is a failure, not a property of the baseline.
-        raise RuntimeError("The baseline's evaluation did not finish within its retries and budget, so no "
-                           "researcher was started")
     if research.measured(BASELINE):
         return
     measured = research.evidence(BASELINE).get("evaluation") == "completed"

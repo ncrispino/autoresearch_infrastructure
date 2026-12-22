@@ -99,9 +99,8 @@ Run settings are one TOML file, `run.toml`, with five tables and no others:
 | --- | --- | --- |
 | `candidates` | 10 | Candidates the run may save, including the baseline. |
 | `evaluations` | 20 | Evaluations the run may start. |
-| `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. |
+| `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. See [Repeats](#repeats). |
 | `parallel` | 1 | Evaluations that run at the same time. |
-| `retries` | 0 | Times an evaluation that failed is tried again. See [Retries](#retries). |
 
 | `[review]` key | Default | Meaning |
 | --- | --- | --- |
@@ -293,7 +292,7 @@ arguments are:
 | --- | --- |
 | `validity` | A validity function, an `LLMValidity` or a `FileValidity`. See [Validity](#validity). |
 | `evaluation_config` | JSON data that names fixed inputs that are not code, such as a dataset version. |
-| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations`, `evaluation_retries` and `max_repeats`, the most repeats one candidate may have (default 3). |
+| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations` and `max_repeats`, the most repeats one candidate may have (default 3). |
 | `tasks` | The case names. |
 | `conditions` | Optional names of a second dimension. Every case is evaluated under every condition. |
 | `metrics` | Every `Metric` the evaluator returns. Optional when the objective names them all. |
@@ -592,26 +591,25 @@ If the evaluator raises, the evaluation is recorded as missing and still counts
 against the evaluation limit. Files in `context.artifacts` are hashed and saved with
 the result.
 
-### Retries
+### Repeats
 
-A repeat measures a candidate again. A retry replaces a measurement that failed:
-the evaluator raised, or returned `completed=False`. Set `retries` in `[limits]`,
-or `evaluation_retries` in `ari.Limits`, for evaluations that can fail for reasons
-unrelated to the candidate, such as a dropped connection. It is off by default.
+Set `repeats` in `[limits]` when measuring the same candidate twice can give
+different numbers: a runtime, a training run, a simulation or an agent. Leave it
+at 1 when the result is deterministic.
 
-- After the other evaluations of the candidate finish, only the failed ones run
-  again, up to `retries` more times each.
-- Each try uses one of the run's `evaluations`, so leave room for them. If too few
-  remain to retry every failed evaluation, none is retried and the candidate stays
-  incomplete.
-- Every attempt and its error stay in ARI's records. Only the last one counts.
-- A low score is not a failure and is never retried.
-- With retries on, `ari run` starts no researcher if the baseline's evaluation is
-  still unfinished after them.
+- Every candidate, including the baseline, is measured `repeats` times on every
+  case. It can be selected only when all of them are complete.
+- The score is computed from the mean of each metric over those measurements.
+  Researchers also see each repeat as its own row in `scores.json`.
+- Each repeat uses one of the run's `evaluations`, so allow
+  candidates x cases x `repeats`.
+- `context.repeat` is the repeat's number, from 1. An evaluator can use it as a
+  random seed, so that every candidate is measured on the same seeds.
 
-For any other policy, such as waiting between tries or retrying only some errors,
-write the loop in your evaluator: one call is one evaluation, whatever it does
-inside.
+ARI does not summarize the spread or retry a failed evaluation by itself. What to
+report and which failures deserve another try depend on the task: a timeout may
+be a dropped connection or a slow algorithm. Report a spread as another metric,
+and write any retry inside your evaluator, where one call is one evaluation.
 
 The evaluator runs in the controller process, as do the validity function and the objective
 function. ARI never imports or executes candidate files. An evaluator that

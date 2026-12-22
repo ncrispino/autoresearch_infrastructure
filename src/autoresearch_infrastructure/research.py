@@ -746,17 +746,6 @@ class Research(EvaluationLifecycle):
             reserve(len(cells))
         return self._create_reservation(session_id, candidate_id, contract_hash, cells)
 
-    def _can_retry(self, session_id, count):
-        if not super()._can_retry(session_id, count):
-            return False
-        reserve = getattr(self.evaluator.function, "reserve_evaluations", None)
-        try:
-            if reserve is not None:
-                reserve(count)
-        except Exception:  # the evaluator's own budget is spent
-            return False
-        return True
-
     def _start_evaluation(self, session_id, spec, reservation_id, key):
         self._consume_reservation(reservation_id, key)
 
@@ -956,7 +945,7 @@ class Research(EvaluationLifecycle):
         if ".." in relative.parts:
             return None
         artifacts = relative.parent / "artifacts"
-        result = attempt.get("result", {}) if attempt.get("status") in {"completed", "incomplete"} else {}
+        result = attempt.get("result", {}) if attempt.get("status") == "completed" else {}
         paths = {"result": relative.as_posix(), "artifacts": artifacts.as_posix()}
         trajectory = result.get("trajectory", {}).get("path")
         if isinstance(trajectory, str) and trajectory.startswith("/history/"):
