@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
 
+from autoresearch_infrastructure.ledger import UNLIMITED
 from autoresearch_infrastructure.persistence import digest
 from autoresearch_infrastructure.source_tree import diff_trees, snapshot
 
@@ -1206,7 +1207,7 @@ def build_index(output: Path, *, partial_evidence: Path | None = None) -> dict:
                         "reserved": reserved,
                         "remaining": limit - used - reserved
                         if isinstance(limit, int) and isinstance(used, int)
-                        else None,
+                        else limit if limit == UNLIMITED else None,
                     },
                 }
             )

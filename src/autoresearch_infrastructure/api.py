@@ -11,6 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Callable
 
+from .ledger import UNLIMITED
 from .persistence import digest, write_json
 from .source_tree import evaluation_evidence_digest, snapshot
 from .traces import atif_metadata
@@ -231,7 +232,9 @@ class Limits:
     ``max_candidates``
         Candidates that may be saved, including the baseline.
     ``max_evaluations``
-        Evaluations that may start. A failed evaluation still counts.
+        Evaluations that may start. The default, ``"unlimited"``, counts them
+        without a limit, since candidates and repeats already bound the work. A
+        failed evaluation still counts.
     ``max_repeats``
         The most repeats one candidate may be given.
     ``selection_repeats``
@@ -240,15 +243,16 @@ class Limits:
         Evaluations of one candidate that may run at the same time.
     """
 
-    max_evaluations: int = 20
+    max_evaluations: int | str = UNLIMITED
     max_candidates: int = 10
     max_repeats: int = 3
     selection_repeats: int = 1
     parallel_evaluations: int = 1
 
     def __post_init__(self):
-        if any(type(v) is not int or v < 1 for v in asdict(self).values()):
-            raise ValueError("Limits must be positive integers")
+        if any(type(v) is not int or v < 1 for name, v in asdict(self).items()
+               if name != "max_evaluations" or v != UNLIMITED):
+            raise ValueError('Limits must be positive integers; only the evaluation limit may be "unlimited"')
         if self.selection_repeats > self.max_repeats or self.parallel_evaluations > 128:
             raise ValueError("Invalid repeat or parallel limit")
 

@@ -21,6 +21,7 @@ from pathlib import Path
 from .api import Metric, Objective, Validity
 from .inputs import Environment, Memory
 from .instructions import Instructions
+from .ledger import capacity, shown
 from .task import Run, Task
 
 
@@ -293,7 +294,7 @@ def _ari_notes(run: Run, deliverable: str, elsewhere: bool, harbor: Path | None,
         seconds = run.settings.researcher.get("override_timeout_sec") or limit or 600
         limits = run.settings.limits
         # The baseline takes one candidate and one panel of evaluations; a proposal needs both.
-        proposals = max(0, min(limits.max_candidates - 1, limits.max_evaluations // max(panel, 1) - 1))
+        proposals = max(0, min(limits.max_candidates - 1, capacity(limits.max_evaluations) // max(panel, 1) - 1))
         notes["ari_budget"] = (f"This session may run up to {_duration(seconds)}; a later session gets the same. "
                                f"The run can score up to {proposals} proposal{'' if proposals == 1 else 's'}.")
     return notes
@@ -437,7 +438,7 @@ def harbor_harness(
         model=solver["model"],
         harness=solver["harness"],
         provider=provider_for(solver["harness"], solver["provider"]),
-        ledger=run.starts(solver_trial=evaluations, solver_session=evaluations * sessions),
+        ledger=run.starts(solver_trial=evaluations, solver_session=shown(capacity(evaluations) * sessions)),
         timeout_seconds=solver.get("timeout_seconds", 120),
         max_harness_sessions=sessions,
     )

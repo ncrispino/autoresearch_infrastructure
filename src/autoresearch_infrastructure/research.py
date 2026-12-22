@@ -30,7 +30,7 @@ from .api import (
     _private_artifacts_path,
     code_identity,
 )
-from .ledger import StartLedger
+from .ledger import StartLedger, capacity, shown
 from .lifecycle import EvaluationLifecycle
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .review import LLMValidity
@@ -277,7 +277,7 @@ class Research(EvaluationLifecycle):
             raise ValueError("The source has an interrupted evaluation; resume it to completion first")
         previous = state["config"]
         for name in ("max_candidates", "max_evaluations"):
-            if getattr(self.config, name) < previous[name]:
+            if capacity(getattr(self.config, name)) < capacity(previous[name]):
                 raise ValueError(f"An extension cannot lower {name} below the source's {previous[name]}")
         receipt = _import_receipt(source)
         for item in sorted(source.iterdir()):
@@ -505,7 +505,7 @@ class Research(EvaluationLifecycle):
                 {
                     "ledger": str(ledger.path),
                     "starts": {
-                        kind: {"limit": limit, "used": counts[kind], "remaining": limit - counts[kind]}
+                        kind: {"limit": limit, "used": counts[kind], "remaining": shown(capacity(limit) - counts[kind])}
                         for kind, limit in ledger.limits.items()
                     },
                 }
@@ -526,8 +526,8 @@ class Research(EvaluationLifecycle):
                 "evaluations": {
                     "limit": limits.max_evaluations,
                     "used": self.state["solver_trial_starts"],
-                    "reserved": self.remaining_trial_starts - self.available_trial_start_capacity,
-                    "remaining": self.available_trial_start_capacity,
+                    "reserved": self.reserved_trial_starts,
+                    "remaining": shown(self.available_trial_start_capacity),
                 },
                 "shared_budgets": shared,
                 "reviews": self.validity.review_budget() if isinstance(self.validity, LLMValidity) else None,
@@ -612,7 +612,7 @@ class Research(EvaluationLifecycle):
             "status": record["status"],
             "evidence": evidence,
             "selected": session["selected"].get(self.contract_hash),
-            "remaining_evaluations": self.remaining_trial_starts,
+            "remaining_evaluations": shown(self.remaining_trial_starts),
         }
 
     def _save_workspace(self, session, parent_id, proposal, allow_duplicate=False) -> str:

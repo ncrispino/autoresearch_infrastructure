@@ -6,6 +6,8 @@ import json
 import sys
 from pathlib import Path
 
+from .ledger import UNLIMITED
+
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="ari", description=__doc__)
@@ -157,6 +159,10 @@ def _task_command(args) -> int:
     return 0 if summary["status"] in {"checked", "prepared", "recorded", "completed"} else 1
 
 
+def _used(used: int, limit: int | str) -> str:
+    return f"{used} (unlimited)" if limit == UNLIMITED else f"{used} of {limit}"
+
+
 def _print(summary: dict) -> None:
     reason = summary.get("error") or summary.get("stopped")
     print("Status:", summary["status"] + (f" ({reason})" if reason else ""))
@@ -166,10 +172,10 @@ def _print(summary: dict) -> None:
     print("Selected:", summary["selected"])
     budget = summary["budget"]
     for name in ("candidates", "evaluations"):
-        print(f"{name.capitalize()}: {budget[name]['used']} of {budget[name]['limit']} used")
+        print(f"{name.capitalize()}: {_used(budget[name]['used'], budget[name]['limit'])} used")
     if "starts" in summary:
         limits = summary["start_limits"]
-        print("Agent starts:", ", ".join(f"{kind} {used} of {limits[kind]}" for kind, used in summary["starts"].items()))
+        print("Agent starts:", ", ".join(f"{kind} {_used(used, limits[kind])}" for kind, used in summary["starts"].items()))
     print("Review:", summary["review"])
     if "extends" in summary:
         lineage = summary["extends"]

@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from .persistence import digest, write_json
 
+UNLIMITED = "unlimited"
+
 _OWNERS = {}
 _OWNERS_LOCK = threading.Lock()
 
@@ -31,6 +33,16 @@ if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_after_fork)
 
 
+def capacity(limit: int | str) -> float:
+    """A limit as a number to compare with: infinity for ``"unlimited"``."""
+    return math.inf if limit == UNLIMITED else limit
+
+
+def shown(amount: float) -> int | str:
+    """An amount of capacity as it is saved and displayed: ``"unlimited"`` for infinity."""
+    return UNLIMITED if amount == math.inf else amount
+
+
 class StartLimitError(RuntimeError):
     pass
 
@@ -42,13 +54,14 @@ class StartLedger:
     when the process dies before the agent begins. Several outputs and retries
     can share one ledger file, so a study cannot spend its budget twice.
 
+    A limit of ``"unlimited"`` counts a kind's starts without ever refusing one.
     Limits count starts. They do not cap tokens or dollars; a start whose cost
     was not reported is recorded with an unknown cost.
     """
 
-    def __init__(self, path: Path, *, limits: dict[str, int], identity: dict | str):
-        if not limits or any(type(v) is not int or v < 0 for v in limits.values()):
-            raise ValueError("Start limits must be nonnegative integers")
+    def __init__(self, path: Path, *, limits: dict[str, int | str], identity: dict | str):
+        if not limits or any(v != UNLIMITED and (type(v) is not int or v < 0) for v in limits.values()):
+            raise ValueError('Start limits must be nonnegative integers or "unlimited"')
         self.path = Path(path).resolve()
         self.limits = limits
         self.identity_hash = _identity_hash(identity)
@@ -67,7 +80,8 @@ class StartLedger:
                 )
 
     @classmethod
-    def continued(cls, path: Path, source: Path, *, limits: dict[str, int], identity: dict | str) -> StartLedger:
+    def continued(cls, path: Path, source: Path, *, limits: dict[str, int | str],
+                  identity: dict | str) -> StartLedger:
         """A ledger for an extension: every start of ``source`` stays counted under new limits.
 
         Failed, interrupted and unknown-cost starts are kept as they were; an
@@ -79,7 +93,7 @@ class StartLedger:
             missing = sorted(set(data["counts"]) - set(limits))
             if missing:
                 raise ValueError(f"The extension sets no start limit for {missing}, which the source used")
-            over = sorted(kind for kind, used in data["counts"].items() if used > limits[kind])
+            over = sorted(kind for kind, used in data["counts"].items() if used > capacity(limits[kind]))
             if over:
                 raise ValueError(f"The source already used more {over} starts than the extension allows")
             write_json(path, {
@@ -140,13 +154,13 @@ class StartLedger:
             for kind, amount in requests.items():
                 if type(amount) is not int or amount < 0 or kind not in self.limits:
                     raise ValueError("Invalid panel capacity request")
-                if data["counts"][kind] + amount > self.limits[kind]:
+                if data["counts"][kind] + amount > capacity(self.limits[kind]):
                     raise StartLimitError(f"Requested evaluations exceed the {kind} start budget")
 
     def start(self, kind: str, label: str) -> str:
         with self._locked():
             data = self._read()
-            if kind not in self.limits or data["counts"][kind] >= self.limits[kind]:
+            if kind not in self.limits or data["counts"][kind] >= capacity(self.limits[kind]):
                 raise StartLimitError(f"{kind} start budget exhausted")
             key = uuid4().hex
             data["counts"][kind] += 1
@@ -173,9 +187,9 @@ class StartLedger:
         with self._locked():
             return self._read()
 
-    def remaining(self, kind: str) -> int:
-        """Starts of one kind still available."""
-        return self.limits[kind] - self.snapshot()["counts"][kind]
+    def remaining(self, kind: str) -> float:
+        """Starts of one kind still available: ``math.inf`` when they are unlimited."""
+        return capacity(self.limits[kind]) - self.snapshot()["counts"][kind]
 
 
 def _identity_hash(identity: dict | str) -> str:

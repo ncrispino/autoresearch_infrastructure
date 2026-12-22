@@ -35,7 +35,7 @@ def make(tmp_path, *, objective=score, evaluator=evaluate, metrics=(QUALITY, COS
 
 
 def test_callable_score_and_diagnostics_preflight_selection_resume_and_viewer(tmp_path):
-    with make(tmp_path) as research:
+    with make(tmp_path, limits=ari.Limits(max_evaluations=20)) as research:
         before = research.state["solver_trial_starts"]
         checked = research.check_metrics(ari.Evaluation({QUALITY: 2, COST: 3, LENGTH: 99}))
         assert checked["score"] == pytest.approx(1.7)
@@ -53,7 +53,7 @@ def test_callable_score_and_diagnostics_preflight_selection_resume_and_viewer(tm
         index = build_index(research.output)
         assert index["sessions"][0]["metrics"][2]["name"] == "length"
         assert index["sessions"][0]["candidates"][1]["evidence"][0]["score"] == pytest.approx(1.8)
-    with make(tmp_path) as resumed:
+    with make(tmp_path, limits=ari.Limits(max_evaluations=20)) as resumed:
         repeated = resumed.record_candidate(better["candidate_id"])
         assert repeated["remaining_evaluations"] == 18
 
@@ -175,7 +175,8 @@ def test_aggregate_only_score_error_preserves_cells_but_cannot_select(tmp_path):
 
     def objective(m):
         return m[UNKNOWN] if m[QUALITY] == 1.5 else m[QUALITY]
-    with make(tmp_path, evaluator=measured, objective=objective) as research:
+    with make(tmp_path, evaluator=measured, objective=objective,
+              limits=ari.Limits(max_evaluations=20)) as research:
         result = research.record_candidate(total_repeats=2)
         assert result["evidence"]["evaluation"] == "incomplete"
         assert "objective_error" in result["evidence"]["error"]

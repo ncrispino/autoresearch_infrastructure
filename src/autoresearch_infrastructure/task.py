@@ -155,6 +155,7 @@ class RunSettings:
     ``[limits]``
         ``candidates`` and ``evaluations`` this run may use, ``repeats`` of each
         case per candidate, and ``parallel`` evaluations at a time.
+        ``evaluations`` defaults to ``"unlimited"``: counted, without a limit.
     ``[researcher]``
         The Harbor agent that proposes candidates. Leave it out to propose them
         yourself.
