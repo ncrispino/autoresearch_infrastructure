@@ -26,6 +26,7 @@ from .instructions import Instructions, check_names
 
 _HISTORY = ("all", "none")
 _CONVERSATION_MODES = ("files", "continue")
+_LAYOUTS = ("compact", "archive")
 _WORKSPACE = ("keep", "reset")
 
 
@@ -68,6 +69,12 @@ class Memory:
         A function ``(index) -> str`` given the visible ``/history/index.json``
         content. Its text is shown as ``/history/summary.md``. It is trusted
         code, recorded by its identity, and its output is saved with each start.
+    ``layout``
+        How each candidate is shown. ``"compact"`` (the default): one
+        ``validity.json``, one ``scores.json`` and the files the evaluator
+        published. ``"archive"``: the controller's own directories, with every
+        review and evaluation attempt, for a task whose text or ``summarize``
+        function names those paths or the longer ``index.json``.
     """
 
     history: str | int = "all"
@@ -76,6 +83,7 @@ class Memory:
     conversation_mode: str = "files"
     log: bool = False
     summarize: Callable | None = None
+    layout: str = "compact"
 
     def __post_init__(self):
         if self.history not in _HISTORY and not (type(self.history) is int and self.history > 0):
@@ -86,6 +94,8 @@ class Memory:
             raise ValueError('Memory conversation_mode is "files" or "continue"')
         if self.conversation_mode == "continue" and self.conversations in (0, 1):
             raise ValueError('A session continues for 2 or more proposals, or "all": set conversations')
+        if self.layout not in _LAYOUTS:
+            raise ValueError('Memory layout is "compact" or "archive"')
         if type(self.log) is not bool:
             raise ValueError("Memory log is True or False")
         if self.summarize is not None and not callable(self.summarize):
@@ -103,6 +113,7 @@ class Memory:
             "conversation_mode": self.conversation_mode,
             "log": self.log,
             "summarize": summarize,
+            "layout": self.layout,
         }
 
 
@@ -212,6 +223,7 @@ class Start:
     record: one, a larger number, or ``None`` for no limit of its own.
     ``context`` says whether the task has context files, mounted at ``/context``.
     ``candidate_at`` is the path at which the candidate directory is mounted in place of ``/workspace/candidate``.
+    ``layout`` is the memory's layout, which decides the files each candidate has.
     """
 
     number: int
@@ -225,6 +237,7 @@ class Start:
     submissions: int | None = 1
     context: bool = True
     candidate_at: str | None = None
+    layout: str = "compact"
 
 
 def present(inputs: ResearcherInputs, start: Start) -> str:

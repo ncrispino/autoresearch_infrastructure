@@ -25,7 +25,7 @@ def test_prompt_uses_selected_parent_budget_and_only_configured_tie_breaker():
     assert "runs 2 repeat(s)" in prompt
     assert '"parent_id":' not in prompt and '"total_repeats":' not in prompt
     assert "python /opt/autoresearch/mcp_proxy.py --call /tmp/proposal.json" in prompt
-    assert "native trajectory paths linked in `/history/index.json`" in prompt
+    assert "`trajectory` names the native trajectory when one exists" in prompt
     assert "- Score: `success_rate`. Higher is better." in prompt
     assert "When scores tie: `solver_tokens` (lower is better)." in prompt
     assert plan["research_guidance"] in prompt  # Advice is not another template.

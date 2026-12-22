@@ -51,6 +51,7 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
                      "as ATIF JSON, oldest first. |")
     submissions = 1 if start is None else start.submissions
     context = start is None or start.context
+    history_row, evidence_guide = _ARCHIVE if start is not None and start.layout == "archive" else _COMPACT
     candidate = candidate_path(start)
     candidate_row = (f"| `{candidate}/` | Your editable solution, copied from `{parent_id}`. Only this directory "
                      "is submitted. |\n")
@@ -58,7 +59,7 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
         candidate_row += ("| `/workspace/` | Your working directory, for notes and scratch files. It is not "
                           "submitted. |\n")
     return goal.rstrip() + "\n\n" + RESEARCHER_PROTOCOL.substitute(
-        candidate_row=candidate_row,
+        candidate_row=candidate_row, history_row=history_row, evidence_guide=evidence_guide,
         parent_id=parent_id, repeats=repeats, memory_rows=rows, parent_evidence=evidence,
         context_row="| `/context/` | Read-only task material. |\n" if context else "",
         readonly="`/context` and `/history` are" if context else "`/history` is",
@@ -66,6 +67,23 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
             candidate=candidate, limit="as many candidates as the run's budget allows" if submissions is None
             else f"up to {submissions} candidates"),
     )
+
+
+# How each memory layout is described: the row for one candidate, and how to find what happened in a trial.
+_COMPACT = ("""\
+| `/history/candidates/<id>/` | One earlier candidate: its files in `snapshot/`, its changes in `diff.patch`, \
+whether it was accepted and what to fix in `validity.json`, and its results in `scores.json`. |""", """\
+`scores.json` has one row for each evaluation, with its metrics. When the
+evaluator published files, such as a log or a plot, `artifacts` lists them, and
+`trajectory` names the native trajectory when one exists. Those paths are relative
+to the candidate's directory. Use them to see what happened in a trial.""")
+_ARCHIVE = ("""\
+| `/history/candidates/<id>/` | One earlier candidate: its files in `snapshot/`, its changes in `diff.patch`, \
+its review in `validity/`, and its results in `evaluations/`. |""", """\
+The index links each trial's result, and its native trajectory when one exists,
+under `attempts[].paths`. Those paths are relative to `/history`. Use the result
+and native trajectory paths linked in `/history/index.json` to see what happened
+in a trial.""")
 
 
 _ONE_SUBMISSION = """\
@@ -92,13 +110,15 @@ class SubmissionRecorder:
     after each recording, ``advance()`` either returns the next parent, having
     put a fresh copy of it in the workspace, or raises ``StopIteration`` with
     the reason no further candidate fits. The reply's ``next`` tells the
-    researcher which.
+    researcher which. ``refresh()`` runs after every recording, so ``/history``
+    includes the new candidate before the researcher reads the reply.
     """
 
     def __init__(self, research, parent_id, repeats, *, limit: int | None = 1, advance=None,
-                 candidate: str = CANDIDATE):
+                 candidate: str = CANDIDATE, refresh=None):
         self.research, self.parent_id, self.repeats = research, parent_id, repeats
         self.limit, self.advance, self.candidate = limit, advance, candidate
+        self.refresh = refresh
         self.attempts, self.closed, self.submissions = 0, None, []
 
     def dispatch_record_candidate(self, session_id, arguments):
@@ -124,6 +144,8 @@ class SubmissionRecorder:
         )
         entry = {"candidate_id": result.get("candidate_id"), "parent_id": self.parent_id, "next_parent_id": None}
         self.submissions.append(entry)
+        if self.refresh is not None:
+            self.refresh()
         if self.limit == 1:
             return result
         if self.limit is not None and self.attempts >= self.limit:
@@ -161,7 +183,8 @@ def reset_candidate(research, parent_id: str) -> None:
 
 def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledger, context: Path,
             history: Path | None = None, record: dict | None = None, retain: bool | None = None,
-            submissions: int | None = 1, advance=None, candidate: str = CANDIDATE) -> dict:
+            submissions: int | None = 1, advance=None, candidate: str = CANDIDATE,
+            refresh=None) -> dict:
     """Start one researcher on a copy of ``parent_id`` and report what it did.
 
     The start is charged to ``ledger`` before the agent runs and is never
@@ -169,8 +192,9 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
     the caller can spend its remaining starts. Anything it submitted before
     failing stays recorded.
 
-    ``history`` is the directory mounted at ``/history``; the default is the
-    experiment's canonical history. ``record`` describes this start's inputs. It
+    ``history`` is the directory mounted at ``/history``, and ``refresh()``
+    updates it after each recording. By default this start gets the view that
+    the default ``Memory`` describes. ``record`` describes this start's inputs. It
     is saved with the exact prompt under ``agent/inputs/<invocation>/``.
     ``submissions`` is how many candidates this one session may record: one
     by default, a larger number, or ``None`` for no limit of its own. Beyond
@@ -186,8 +210,16 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
     invocation = uuid4().hex
     evidence = research.root / "agent/invocations" / invocation
     inputs = research.root / "agent/inputs" / invocation
+    own_view = research.root / "agent/view" if history is None else None
+    if own_view is not None:
+        from . import memory  # imported here because it reads earlier starts through this module
+        history = own_view
+
+        def refresh():
+            memory.prepare(research, memory.Memory(), number=len(researcher_starts(research)) + 1,
+                           parent_id=parent_id, repeats=repeats, preloaded=None, view=own_view)
     recorder = SubmissionRecorder(research, parent_id, repeats, limit=submissions, advance=advance,
-                                  candidate=candidate)
+                                  candidate=candidate, refresh=refresh)
     status, error, settled = "failed", None, False
     described = {
         **(record or {}),
@@ -202,6 +234,8 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
             restored = _restore(research) if retain else None
             research.workspace.mkdir(parents=True, exist_ok=True)
         research.reset_workspace(parent_id)
+        if own_view is not None:
+            refresh()
         inputs.mkdir(parents=True)
         (inputs / "prompt.md").write_text(prompt, encoding="utf-8")
         described["restored"] = restored
@@ -213,7 +247,7 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
                 evidence=evidence,
                 # A task with no context files gets no /context, so the file table lists only what exists.
                 readonly={**({context: "/context"} if any(Path(context).iterdir()) else {}),
-                          (history or research.root / "history"): "/history"},
+                          history: "/history"},
                 recorder=recorder,
                 jobs_root=research.output / "harbor-jobs",
             )
@@ -223,6 +257,8 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
             write_json(evidence / "failure.json", {"type": type(exc).__name__, "message": str(exc)})
         settled = True
     finally:
+        if own_view is not None:
+            memory.discard(own_view)
         # An interrupted start has no final cost, so it is recorded as unknown.
         cost = native_agent_cost(evidence) if settled else None
         ledger.finish(key, status=status, cost_usd=cost)

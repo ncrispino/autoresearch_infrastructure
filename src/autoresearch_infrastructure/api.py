@@ -318,13 +318,34 @@ class Evaluation:
 
     ``completed`` means the measurement finished. A finished attempt that scored
     badly is still completed. ``trajectory`` may name an ATIF file inside the
-    artifacts directory.
+    artifacts directory. ``artifacts`` names the files or directories inside the
+    artifacts directory that researchers are shown, whatever their size. Without
+    it they are shown every file there, except that a file over 10 MB is only
+    listed. The trajectory is always shown.
     """
 
     metrics: dict[Metric, float]
     completed: bool = True
     trajectory: Path | None = None
     metadata: dict = field(default_factory=dict)
+    artifacts: tuple[Path, ...] | None = None
+
+
+def _published(named, artifacts: Path) -> list[str]:
+    """The files an evaluator chose to publish, as sorted paths relative to its artifacts directory."""
+    if isinstance(named, (str, Path)):
+        raise ValueError("Evaluation artifacts is a sequence of paths")
+    files = set()
+    for item in named:
+        path = artifacts / item  # an absolute path replaces the artifacts directory, and is checked next
+        if ".." in path.parts or not path.is_relative_to(artifacts):
+            raise ValueError(f"Published artifacts must be inside the artifacts directory: {item}")
+        if not path.exists():
+            raise ValueError(f"Published artifact does not exist: {item}")
+        # Links are refused when the whole directory is sealed.
+        files.update(p.relative_to(artifacts).as_posix()
+                     for p in (path.rglob("*") if path.is_dir() else (path,)) if p.is_file())
+    return sorted(files)
 
 
 class FunctionEvaluator:
@@ -355,6 +376,7 @@ class FunctionEvaluator:
             trajectory = atif_metadata(value.trajectory)
             session_root = next(p for p in candidate.parents if p.parent.name == "sessions")
             trajectory["path"] = "/" + (artifacts / local).relative_to(session_root).as_posix()
+        published = None if value.artifacts is None else _published(value.artifacts, artifacts)
         result = {
             "metrics": metrics,
             "completed": value.completed,
@@ -364,6 +386,8 @@ class FunctionEvaluator:
             "private_artifacts_sha256": evaluation_evidence_digest(
                 private_artifacts, cells=1),
         }
+        if published is not None:
+            result["published_artifacts"] = published
         wrapper = {
             "task_id": task,
             "condition": condition,

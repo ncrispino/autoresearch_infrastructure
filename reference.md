@@ -99,7 +99,7 @@ Run settings are one TOML file, `run.toml`, with five tables and no others:
 | --- | --- | --- |
 | `candidates` | 10 | Candidates the run may save, including the baseline. |
 | `evaluations` | 20 | Evaluations the run may start. |
-| `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. |
+| `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. See [Repeats](#repeats). |
 | `parallel` | 1 | Evaluations that run at the same time. |
 
 | `[review]` key | Default | Meaning |
@@ -490,7 +490,8 @@ accepts the verdict only if all of these hold:
 Each check may also give a `reason`, a sentence or two on that criterion alone.
 The template asks for one, so read each criterion's result from
 `checks[].status` and `checks[].reason`, never from the wording of `reasons`.
-`history/index.json` lists the checks of every candidate.
+ARI's own `history/index.json` lists the checks of every candidate. Researchers
+see only the outcome, in the candidate's `validity.json`: see [Memory](#memory).
 
 A verdict file that cannot be read because of its form, such as malformed JSON,
 a missing criterion or a cited file that does not exist, says nothing about the
@@ -584,10 +585,32 @@ and repeat.
 | `completed` | `False` when the measurement did not finish. A graded failure is still `True`, the default. |
 | `trajectory` | Optional path of an ATIF trajectory file inside `context.artifacts`. |
 | `metadata` | Optional JSON data to save with the result. |
+| `artifacts` | Optional paths inside `context.artifacts`: the files or directories researchers are shown, whatever their size. Without it they are shown every file there, except that a file over 10 MB is only listed. The trajectory is always shown. |
 
 If the evaluator raises, the evaluation is recorded as missing and still counts
 against the evaluation limit. Files in `context.artifacts` are hashed and saved with
 the result.
+
+### Repeats
+
+Set `repeats` in `[limits]` when measuring the same candidate twice can give
+different numbers: a runtime, a training run, a simulation or an agent. Leave it
+at 1 when the result is deterministic.
+
+- Every candidate, including the baseline, is measured `repeats` times on every
+  case. It can be selected only when all of them are complete.
+- The score is computed from the mean of each metric over those measurements.
+  Researchers also see each repeat as its own row in `scores.json`.
+- Each repeat uses one of the run's `evaluations`, so allow
+  candidates x cases x `repeats`.
+- `context.repeat` is the repeat's number, from 1. An evaluator can use it as a
+  random seed, so that every candidate is measured on the same seeds.
+
+ARI does not summarize the spread or retry a failed evaluation by itself. What to
+report and which failures deserve another try depend on the task: a timeout may
+be a dropped connection or a slow algorithm. Write a retry inside your evaluator,
+where one call is one evaluation. To score on a spread, measure several times
+inside one evaluation and return the spread as a metric.
 
 The evaluator runs in the controller process, as do the validity function and the objective
 function. ARI never imports or executes candidate files. An evaluator that
@@ -1188,7 +1211,7 @@ before failing stays recorded.
 and how to submit. In its container, `/workspace/candidate/` holds the editable
 files, `/context/` holds the task's read-only files, and `/history/`
 holds every earlier candidate with its diff, verdict and results, summarized in
-`/history/index.json`.
+`/history/index.json`. [Memory](#memory) lists the files.
 
 The researcher submits with the `record_candidate` tool, which ARI serves as an
 MCP server named `autoresearch`. A terminal agent can run
@@ -1244,6 +1267,57 @@ ari.Task(..., memory=ari.Memory(history=3, conversations=2))
 | `conversation_mode` | `"files"` (default) or `"continue"` | `"files"`: every start is a fresh conversation that can read the conversations of the last `k` starts that saved one, as ATIF JSON under `/history/conversations/`. Starts are counted in time order, including failed starts and starts whose candidate was not selected. `"continue"`: one researcher session makes up to `k` proposals in a row, keeping its own conversation. See below. |
 | `log` | `False` (default) or `True` | Adds `/history/log.md`, a research log ARI writes from its own records before each start: every visible candidate's parent, hypothesis, mechanism, verdict and score. |
 | `summarize` | A function `(index) -> str` | Shown as `/history/summary.md`. It receives the visible `/history/index.json` content. It is trusted code: its identity goes into the plan and its output's hash into each start's record. |
+| `layout` | `"compact"` (default) or `"archive"` | How each candidate is shown. See below. |
+
+In the compact layout, a researcher finds:
+
+```text
+/history/index.json          every visible candidate and the selected one
+/history/candidates/<id>/
+  snapshot/                  the submitted files
+  diff.patch                 changes from the parent
+  validity.json              whether it was accepted, and what to fix
+  scores.json                one row per scheduled case, condition and repeat
+  artifacts/                 files the evaluator published, only if there are any
+```
+
+`index.json` gives each candidate's `parent_id`, `proposal`, `valid`,
+`evaluation_completed`, `score`, `metrics` and `feasible`. The score is the
+configured objective over all evaluations. If any evaluation did not finish,
+`evaluation_completed` is false and the score and metrics are null.
+
+`validity.json` is one of:
+
+| Content | Meaning |
+| --- | --- |
+| `{"valid": true}` | Accepted, or the task has no check. |
+| `{"valid": false, "decided_by": "check", "reasons": [...]}` | Rejected by the validity function. `"reviewer"` when the reviewer rejected it; each reason then quotes the rule. |
+| `{"valid": null, "status": "pending"}` | No decision yet. |
+| `{"valid": null, "status": "error", "error": "..."}` | The check could not finish, so the candidate was not judged. |
+
+`scores.json` is a list, empty for a candidate that was not evaluated:
+
+```json
+[
+  {"case": "sorted", "repeat": 1, "completed": true, "metrics": {"runtime_ms": 3.1}},
+  {"case": "random", "repeat": 1, "completed": true, "metrics": {"runtime_ms": 8.4},
+   "artifacts": ["artifacts/random/repeat-1/profile.csv"]},
+  {"case": "reversed", "repeat": 1, "completed": false, "metrics": null, "error": "infrastructure error: RuntimeError"}
+]
+```
+
+A row has a `condition` when the task names conditions. An evaluation that
+failed, was not run, or returned `completed=False` has null metrics, so it is
+never mistaken for a measured zero. After a retry, the row shows the retry.
+`artifacts` paths are relative to the candidate's directory, and `trajectory`
+names the solver's trajectory when the evaluator returned one. A file over 10 MB
+is listed under `omitted_large_files` instead, unless the evaluator named it in
+[`Evaluation.artifacts`](#write-an-evaluator).
+
+`layout="archive"` shows ARI's own directories instead, with every review and
+evaluation attempt, and the longer `index.json` with `validity`, `evaluation`,
+`paths` and `attempts`. Use it for a task whose instructions or `summarize`
+function name those paths.
 
 With `conversation_mode="continue"` and `conversations=3`, one researcher
 session submits a candidate, reads the result, and proposes again, up to three
@@ -1265,10 +1339,11 @@ its own, so one session can use the whole budget. This works with any agent.
 - Nothing shortens a long conversation, so `"all"` can outgrow a model's
   context on a long run.
 
-With the default memory, a start mounts the canonical history. Any other policy
-builds a separate view for that start, so a hidden record is not reachable
-through links, snapshots or trajectories, and the controller's evidence is never
-edited. The view is deleted after the start. Whatever the memory shows, the
+ARI builds a separate view for each start and updates it after each submission,
+so a hidden record is not reachable through links, snapshots or trajectories, and
+the controller's evidence is never edited. The view is deleted after the start.
+Only `layout="archive"` with nothing hidden or added mounts ARI's own history
+directly. Whatever the memory shows, the
 controller's selection, evidence and budgets are unchanged.
 
 ### Environment
@@ -1385,6 +1460,7 @@ changes. Every start saves, under `agent/inputs/<invocation>/`:
 | Which earlier candidates are visible | Now: `memory.history` | Separate per-start views over trusted evidence |
 | Preloaded records | Now: `memory.preload` | Sealed copies that never count as evidence |
 | Earlier researcher conversations | Now: `memory.conversations`, `memory.conversation_mode` | Which starts' conversations are read as files, or how many proposals one session makes in a row |
+| Files shown for each candidate | Now: `memory.layout` | A compact view derived from controller state, or ARI's own directories |
 | Research log and summaries | Now: `memory.log`, `memory.summarize` | Written from trusted records; summaries recorded |
 | Reviewer environment | Now: `--reviewer-image`, `review_environment` | Independent of the researcher's |
 | Continuing a finished run | Now: `ari extend` | Verified import, cumulative budgets, lineage |

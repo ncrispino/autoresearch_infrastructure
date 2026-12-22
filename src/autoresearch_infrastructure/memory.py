@@ -1,20 +1,22 @@
 """What one researcher start sees of the experiment's records.
 
 The canonical history under ``sessions/research/history`` is the controller's
-evidence and is never edited for a researcher. With the default memory a start
-mounts it directly. Any other policy builds a separate view for that start:
-copies of the visible candidates, an index listing only them, the preloaded
-records, the selected conversations, and a log or summary when asked for. The
-view is deleted after the start; its manifest is kept in the start's input record.
+evidence and is never edited for a researcher. Each start gets a separate view:
+the visible candidates in the compact layout of ``history_view``, an index
+listing only them, the preloaded records, the selected conversations, and a log
+or summary when asked for. The view is deleted after the start; its manifest is
+kept in the start's input record. With ``Memory(layout="archive")`` the view
+has the controller's own layout instead, and a start that hides and adds nothing
+mounts the canonical history directly.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import shutil
 from pathlib import Path
 
+from . import history_view
 from .inputs import Memory, Start
 from .persistence import remove_tree, sha256_file, write_json
 from .search import researcher_starts
@@ -30,6 +32,7 @@ def prepare(research, memory: Memory, *, number: int, parent_id: str, repeats: i
     that directory in place, so a session that is still running sees the update.
     """
     canonical = research.root / "history"
+    archive = memory.layout == "archive"
     index = json.loads((canonical / "index.json").read_text())
     order = [entry["id"] for entry in index["candidates"]]
     hashes = {cid: research.candidates[cid]["source_hash"] for cid in order}
@@ -38,12 +41,12 @@ def prepare(research, memory: Memory, *, number: int, parent_id: str, repeats: i
     submissions = 1
     if memory.conversation_mode == "continue":
         submissions = None if memory.conversations == "all" else memory.conversations
-    if (memory.history == "all" and preloaded is None and not memory.log and memory.summarize is None
+    if (archive and memory.history == "all" and preloaded is None and not memory.log and memory.summarize is None
             and not carried):
         # Nothing is hidden or added under /history, so the canonical history is mounted as it is.
         manifest["history"] = {"view": "canonical", "candidates": hashes,
-                               "index_sha256": sha256_file(canonical / "index.json")}
-        return Start(number, parent_id, repeats, submissions=submissions), None, manifest
+                               "layout": "archive", "index_sha256": sha256_file(canonical / "index.json")}
+        return Start(number, parent_id, repeats, submissions=submissions, layout="archive"), None, manifest
 
     if memory.history == "all":
         visible = order
@@ -55,21 +58,25 @@ def prepare(research, memory: Memory, *, number: int, parent_id: str, repeats: i
     for child in view.iterdir():  # emptied in place: a running session has this directory mounted
         remove_tree(child) if child.is_dir() else child.unlink()
     for cid in visible:
-        _copy(canonical / "candidates" / cid, view / "candidates" / cid)
+        if archive:
+            history_view.copy_tree(canonical / "candidates" / cid, view / "candidates" / cid)
+        else:
+            history_view.write_candidate(research, cid, view / "candidates" / cid)
     index["candidates"] = [entry for entry in index["candidates"] if entry["id"] in visible]
     if index.get("selected_candidate") not in visible:
         index["selected_candidate"] = None
-    write_json(view / "index.json", index)
+    shown = index if archive else history_view.index(research, visible)
+    write_json(view / "index.json", shown)
     if memory.log:
         (view / "log.md").write_text(_log(index), encoding="utf-8")
     if memory.summarize is not None:
-        summary = memory.summarize(json.loads(json.dumps(index)))
+        summary = memory.summarize(json.loads(json.dumps(shown)))
         if not isinstance(summary, str):
             raise ValueError("Memory summarize must return text")
         (view / "summary.md").write_text(summary, encoding="utf-8")
         manifest["summary_sha256"] = sha256_file(view / "summary.md")
     if preloaded is not None:
-        _copy(preloaded, view / "preloaded")
+        history_view.copy_tree(preloaded, view / "preloaded")
     for position, entry in enumerate(carried, 1):
         source = research.root / entry["trajectory"]
         if sha256_file(source) != entry["sha256"]:
@@ -77,7 +84,8 @@ def prepare(research, memory: Memory, *, number: int, parent_id: str, repeats: i
         target = view / "conversations" / f"{position:04d}-{entry['invocation']}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
-    manifest["history"] = {"view": "filtered", "candidates": {cid: hashes[cid] for cid in visible},
+    manifest["history"] = {"view": "full" if visible == order else "filtered",
+                           "layout": memory.layout, "candidates": {cid: hashes[cid] for cid in visible},
                            "index_sha256": sha256_file(view / "index.json"), "preloaded": preloaded is not None}
     start = Start(
         number, parent_id, repeats,
@@ -87,6 +95,7 @@ def prepare(research, memory: Memory, *, number: int, parent_id: str, repeats: i
         log=memory.log,
         summary=memory.summarize is not None,
         submissions=submissions,
+        layout=memory.layout,
     )
     return start, view, manifest
 
@@ -104,7 +113,7 @@ def _log(index: dict) -> str:
             "",
             f"- Hypothesis: {proposal.get('hypothesis', '-')}",
             f"- Mechanism: {proposal.get('mechanism', '-')}",
-            f"- Verdict: {validity.get('verdict') or entry.get('status')}"
+            f"- Verdict: {'not judged' if validity.get('controller_error') else validity.get('verdict') or entry.get('status')}"
             + (f" ({'; '.join(validity['reasons'])})" if validity.get("reasons") else ""),
             f"- Score: {evaluation.get('score') if evaluation.get('score') is not None else '-'}"
             f"; metrics: {json.dumps(evaluation.get('metrics')) if evaluation.get('metrics') else '-'}",
@@ -127,15 +136,3 @@ def _conversations(research, memory: Memory) -> list[dict]:
     saved = [{"invocation": s["invocation"], "trajectory": s["trajectory"], "sha256": s["trajectory_sha256"]}
              for s in researcher_starts(research) if s.get("trajectory")]
     return saved if memory.conversations == "all" else saved[-memory.conversations:]
-
-
-def _copy(source: Path, target: Path) -> None:
-    """Copy a tree as new, writable files, so the view never shares inodes with evidence."""
-    for current, dirs, files in os.walk(source, followlinks=False):
-        relative = Path(current).relative_to(source)
-        (target / relative).mkdir(parents=True, exist_ok=True)
-        for name in files:
-            path = Path(current) / name
-            if path.is_symlink() or not path.is_file():
-                raise ValueError(f"Memory views copy regular files only: {path}")
-            shutil.copyfile(path, target / relative / name)
