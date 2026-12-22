@@ -97,7 +97,7 @@ def test_feedback_is_the_public_score_and_the_sealed_score_stays_in_private_evid
     def grade(self, candidate, script, evidence, case):
         graded.append(script)
         evidence.mkdir(parents=True)
-        (evidence / "output.txt").write_text(f"hidden {script} details")
+        (evidence / "output.txt").write_text(f"{script} says the held-out answer")
         if script == "sealed":
             return {"reward": 0.123456}
         return {"reward": float(json.loads((candidate / "model.json").read_text())["threshold"])}
@@ -120,7 +120,7 @@ def test_feedback_is_the_public_score_and_the_sealed_score_stays_in_private_evid
     write_html_preview(tmp_path / "run/research", tmp_path / "run/viewer.html")
     public = [tmp_path / "run/summary.json", tmp_path / "run/viewer.html", *(root / "history").rglob("*")]
     text = "".join(path.read_text(errors="replace") for path in public if path.is_file())
-    assert "0.123456" not in text and "hidden" not in text
+    assert "0.123456" not in text and "held-out answer" not in text
     assert "0.123456" in "".join(path.read_text() for path in (root / "private").rglob("sealed.json"))
 
     # The results page says a sealed score exists, and shows nothing of it.

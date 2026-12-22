@@ -1,9 +1,11 @@
 """``ari serve``: browse a run in place, over loopback and read-only.
 
-The server has three routes: the page, the index of the run, and one trajectory
-by its hash. A trajectory is served only if the index lists it, and only after its
-bytes are checked against the recorded hash. No path is ever taken from a request,
-so private evidence and unlisted files cannot be reached.
+The server has four routes: the page, the index of the run, one trajectory by its
+hash, and an image or audio file that a trajectory names. A trajectory is served
+only if the index lists it, and only after its bytes are checked against the
+recorded hash. A media file is served only if that trajectory names it, it was saved
+beside the trajectory, and its content is an image or audio. Private evidence and
+unlisted files cannot be reached.
 """
 
 from __future__ import annotations
@@ -16,18 +18,20 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
-from .viewer import _trajectory_bytes, _trajectory_references, build_index, dashboard_html
+from .traces import atif_media_names
+from .viewer import _trajectory_bytes, _trajectory_media, _trajectory_references, build_index, dashboard_html
 
 DEFAULT_PORTS = range(8710, 8720)
-_TRAJECTORY = re.compile(r"/api/research/trajectories/([0-9a-f]{64})")
+_TRAJECTORY = re.compile(r"/api/research/trajectories/([0-9a-f]{64})(/media)?")
 _HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Cross-Origin-Resource-Policy": "same-origin",
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-                               "img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
+                               "img-src data: 'self'; media-src data: 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 }
 
 
@@ -40,6 +44,7 @@ class RunServer(ThreadingHTTPServer):
                  partial_evidence: Path | None = None):
         self.output, self.partial_evidence = Path(output), partial_evidence
         self._lock = threading.Lock()
+        self._media: dict[str, set[str]] = {}  # the media each opened trajectory names
         self.index()  # fail now, not in the browser, when this is not a run
         self.output = self.output.resolve()
         self.address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
@@ -61,6 +66,18 @@ class RunServer(ThreadingHTTPServer):
             metadata = self._listed.get(sha256)
         return None if metadata is None else _trajectory_bytes(metadata, self.output)
 
+    def media(self, sha256: str, name: str) -> tuple[str, bytes] | None:
+        """An image or audio file that a listed trajectory names, or None."""
+        with self._lock:
+            metadata, names = self._listed.get(sha256), self._media.get(sha256)
+        if metadata is None:
+            return None
+        if names is None:
+            names = atif_media_names(json.loads(_trajectory_bytes(metadata, self.output)))
+            with self._lock:
+                self._media[sha256] = names
+        return _trajectory_media(metadata, self.output, name) if name in names else None
+
 
 class _Handler(BaseHTTPRequestHandler):
     server: RunServer
@@ -70,20 +87,23 @@ class _Handler(BaseHTTPRequestHandler):
         # A page elsewhere can point its own name at 127.0.0.1; its requests then carry that name.
         if self.server.loopback and not _is_loopback(_hostname(self.headers.get("Host", ""))):
             return self._send(403, b"Open this page by its loopback address", "text/plain")
-        path = self.path.partition("?")[0]
+        path, _, query = self.path.partition("?")
         try:
             if path == "/":
                 return self._send(200, dashboard_html().encode(), "text/html; charset=utf-8")
             if path == "/api/research":
                 return self._send(200, json.dumps(self.server.index()).encode(), "application/json")
             match = _TRAJECTORY.fullmatch(path)
-            body = self.server.trajectory(match[1]) if match else None
+            if match and match[2]:
+                kind, body = self.server.media(match[1], parse_qs(query).get("path", [""])[0]) or (None, None)
+            else:
+                kind, body = "application/json", self.server.trajectory(match[1]) if match else None
         except (ValueError, OSError) as error:
             # The hash no longer matches, or the run's state cannot be read.
             return self._send(409, json.dumps({"error": str(error)}).encode(), "application/json")
         if body is None:
             return self._send(404, json.dumps({"error": "Not found"}).encode(), "application/json")
-        self._send(200, body, "application/json")
+        self._send(200, body, kind)
 
     def _send(self, status: int, body: bytes, kind: str) -> None:
         self.send_response(status)

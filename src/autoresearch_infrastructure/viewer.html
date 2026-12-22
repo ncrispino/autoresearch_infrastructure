@@ -11,144 +11,525 @@
         ? saved : matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
   </script>
   <style>
+    /* Every color and size the page uses. Color marks a meaning: green passed, red failed or broke a rule,
+       amber over a limit, blue the current selection. Everything else is ink on paper. */
     :root {
-      font: 15px system-ui;
-      --ink: #172a40; --bg: #ffffff; --panel: #f5f7fa;
-      --muted: #52677e; --line: #cfd8e3; --accent: #275ed2;
-      --valid: #23744c; --invalid: #b33440; --unreviewed: #76849a;
-      color: var(--ink); background: var(--bg); color-scheme: light;
+      --bg: hsl(40 44% 99.4%); --panel: hsl(40 20% 96.5%); --raised: hsl(40 40% 100%);
+      --line: hsl(38 12% 88%); --line-strong: hsl(38 12% 76%);
+      --ink: hsl(30 8% 13%); --ink-2: hsl(30 7% 33%); --muted: hsl(30 6% 41%);
+      --accent: hsl(212 80% 38%); --accent-tint: hsl(212 60% 95.5%);
+      --tool: hsl(210 40% 97%); --tool-line: hsl(210 24% 89%);
+      --valid: hsl(145 52% 27%); --valid-tint: hsl(140 40% 93%);
+      --invalid: hsl(6 68% 42%); --invalid-tint: hsl(6 70% 95%);
+      --warn: hsl(32 85% 31%); --warn-tint: hsl(38 80% 92%);
+      --unreviewed: hsl(30 5% 47%);
+      --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      --small: 12.5px; --radius: 6px; --radius-lg: 10px;
+      font: 14px/1.55 var(--sans); color: var(--ink); background: var(--bg); color-scheme: light;
     }
     :root[data-theme="dark"] {
-      --ink: #dce3ec; --bg: #111722; --panel: #192332;
-      --muted: #aab8cb; --line: #344052; --accent: #9bbfff;
-      --valid: #8be6bd; --invalid: #ffb4a9; --unreviewed: #8594aa;
+      --bg: hsl(30 8% 11.5%); --panel: hsl(30 7% 15.5%); --raised: hsl(30 7% 18%);
+      --line: hsl(30 6% 21%); --line-strong: hsl(30 6% 35%);
+      --ink: hsl(40 15% 93%); --ink-2: hsl(40 8% 76%); --muted: hsl(40 6% 64%);
+      --accent: hsl(214 85% 76%); --accent-tint: hsl(214 30% 19%);
+      --tool: hsl(208 20% 15.5%); --tool-line: hsl(208 16% 23%);
+      --valid: hsl(142 45% 63%); --valid-tint: hsl(142 25% 17%);
+      --invalid: hsl(4 80% 70%); --invalid-tint: hsl(4 32% 19%);
+      --warn: hsl(38 85% 66%); --warn-tint: hsl(36 38% 17%);
+      --unreviewed: hsl(40 5% 58%);
       color-scheme: dark;
     }
-    body {
-      margin: auto;
-      padding: 1.5rem;
-      max-width: 1500px;
-    }
-    h1 {
-      font-size: 25px;
-    }
-    h2 {
-      font-size: 19px;
-    }
+    *, ::before, ::after { box-sizing: border-box; }
+    body { margin: 0 auto; padding: 1.5rem 2.25rem 5rem; max-width: 1280px; }
+    h1, h2, h3, h4, h5 { font-weight: 600; line-height: 1.3; letter-spacing: -.011em; }
+    h1 { font-size: 24px; } h2 { font-size: 18px; } h3 { font-size: 15px; }
     p, h1, h2, h3 { overflow-wrap: anywhere; }
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 1rem 0;
+    table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-variant-numeric: tabular-nums; }
+    td, th { text-align: left; padding: .6rem .75rem; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { font-size: var(--small); font-weight: 500; color: var(--muted); }
+    button, select {
+      font: inherit; font-size: 13px; line-height: 1.3; color: var(--ink); background: var(--raised);
+      border: 1px solid var(--line-strong); border-radius: var(--radius); padding: .32rem .65rem;
     }
-    td,
-    th {
-      text-align: left;
-      padding: 0.7rem;
+    button { cursor: pointer; font-weight: 500; }
+    button:hover, select:hover { background: var(--panel); border-color: var(--muted); }
+    /* A quiet control: reads as text until it is pointed at. */
+    button.quiet { background: transparent; border-color: transparent; color: var(--ink-2); }
+    button.quiet:hover { background: var(--panel); color: var(--ink); }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    summary { cursor: pointer; list-style: none; }
+    summary::-webkit-details-marker { display: none; }
+    summary::before, .trace-title::before {
+      content: ""; display: inline-block; flex: none; width: .4em; height: .4em; margin: 0 .75em .15em .1em;
+      border: solid var(--muted); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+    }
+    details[open] > summary::before, .trace[open] > summary > .trace-title::before { transform: rotate(45deg); }
+    pre, code { font-family: var(--mono); font-size: 12.5px; }
+    pre, code, .source, .call > summary { font-variant-ligatures: none; }  /* "<=" must not turn into one sign */
+    pre {
+      white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5;
+      background: var(--panel); padding: .75rem 1rem; border-radius: var(--radius);
+    }
+    /* Page parts: results first, then every candidate, then the open candidate. */
+    .muted, .note { color: var(--muted); }
+    .note { font-size: var(--small); margin: .75rem 0 0; }
+    .num { font-variant-numeric: tabular-nums; }
+    .approx { color: var(--muted); }
+    .label { font-size: var(--small); font-weight: 500; color: var(--muted); margin: 0 0 .3rem; }
+    details { margin: 1rem 0; }
+    a { color: var(--accent); }
+    header {
+      display: flex; align-items: center; gap: .5rem 1.25rem; padding-bottom: .9rem;
       border-bottom: 1px solid var(--line);
     }
-    button,
-    select {
-      font: inherit;
-      padding: 0.5rem;
-      margin: 0.3rem;
+    header .brand { font-weight: 600; margin: 0 auto 0 0; letter-spacing: -.011em; }
+    #session-picker { display: flex; align-items: center; gap: .5rem; min-width: 0; color: var(--muted); }
+    #session-picker[hidden] { display: none; }
+    #session { max-width: 40vw; }
+    #theme-toggle { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; margin-right: -7px; }
+    #theme-toggle svg {
+      width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round;
     }
-    button {
-      cursor: pointer;
+    [data-theme="dark"] #theme-toggle .sun, [data-theme="light"] #theme-toggle .moon { display: none; }
+    h1 {
+      font-size: 27px; line-height: 1.22; letter-spacing: -.02em; max-width: 34em; margin: 2.2rem 0 .4rem;
+      text-wrap: balance;
     }
-    pre {
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-      background: var(--panel);
-      padding: 1rem;
-      border-radius: 6px;
+    #candidates > section, #detail:not(:empty) { margin-top: 3.25rem; }
+    #candidates h2 { margin: 0; }
+    .state { display: inline-flex; align-items: baseline; gap: .4em; font-weight: 500; white-space: nowrap; }
+    .state .mark { font-size: .9em; width: 1em; text-align: center; }
+    .valid { color: var(--valid); }
+    .invalid { color: var(--invalid); }
+    .limit { color: var(--warn); }
+    .unreviewed { color: var(--muted); }
+    .chosen { color: var(--accent); }
+    .best {
+      display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.15fr) minmax(0, 1fr);
+      margin: 1.75rem 0 1.1rem; border: solid var(--line); border-width: 1px 0;
     }
-    .muted {
-      color: var(--muted);
-    }
-    .good {
-      color: var(--valid);
-    }
-    .bad {
-      color: var(--invalid);
-    }
-    details {
-      margin: 1rem 0;
-    }
-    a {
-      color: var(--accent);
-    }
-    .artifact-preview {
-      margin: 1rem 0;
-    }
-    .artifact-preview img {
-      display: block;
-      max-width: 100%;
-      height: auto;
-      border: 1px solid var(--line);
-      border-radius: 6px;
-    }
-    .artifact-preview figcaption {
-      margin-top: 0.4rem;
-      color: var(--muted);
-    }
-    .metric-list {
-      display: grid;
-      gap: 0.3rem;
-      font-variant-numeric: tabular-nums;
-    }
-    .metric-list div {
+    .best > div { padding: 1.25rem 1.75rem 1.35rem; border-left: 1px solid var(--line); }
+    .best > div:first-child { padding-left: 0; border-left: 0; }
+    .best > div:last-child { padding-right: 0; }
+    .best h2 { font-size: 20px; margin: .1rem 0 .35rem; }
+    .best p { margin: 0 0 .5rem; }
+    .best .clamp { color: var(--ink-2); margin-bottom: .85rem; }
+    .best .hero {
+      font-size: 38px; font-weight: 600; line-height: 1.1; letter-spacing: -.03em; margin: .1rem 0 .5rem;
       overflow-wrap: anywhere;
     }
-    header { display: flex; align-items: center; justify-content: space-between; }
-    #theme-toggle { border: 0; background: transparent; color: var(--ink); font-size: 24px; }
+    .best .hero .approx { font-weight: 400; font-size: .6em; margin-right: .1em; vertical-align: .12em; }
+    .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+    .facts { display: flex; flex-wrap: wrap; gap: .3rem 1.6rem; margin: 0; font-size: 13px; }
+    .facts div { display: flex; gap: .45rem; min-width: 0; }
+    .facts dt { color: var(--muted); white-space: nowrap; }
+    .facts dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+    .facts.rows { display: grid; gap: .45rem; }
+    .facts.rows div { justify-content: space-between; gap: 1rem; }
+    .facts.rows dt { white-space: normal; overflow-wrap: anywhere; }
+    .facts.rows dd { text-align: right; flex: none; max-width: 60%; }
+    #summary .note { margin-top: .4rem; }
+    #warnings:not(:empty) {
+      margin: 1.4rem 0 0; padding: .7rem 1rem; background: var(--warn-tint); border-radius: var(--radius);
+    }
+    #warnings p, #warnings details { margin: .15rem 0; overflow-wrap: anywhere; }
+    #warnings summary, #warnings strong { font-weight: 600; color: var(--warn); }
     .table-scroll { overflow-x: auto; max-width: 100%; }
-    #progress { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 2rem; margin: 1.5rem 0; }
-    #progress > section { min-width: 0; border-top: 1px solid var(--line); }
-    .chart-controls, .outcome-counts { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
-    .chart-controls select { max-width: 100%; }
-    #metric-chart svg { display: block; width: 100%; height: auto; }
-    #metric-chart svg text { font: 12px system-ui; fill: var(--muted); }
+    .chart-controls, .outcome-counts { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.1rem; }
+    .chart-controls { margin: .9rem 0 .4rem; color: var(--muted); font-size: 13px; }
+    .chart-controls label { display: flex; align-items: center; gap: .5rem; min-width: 0; max-width: 100%; }
+    .chart-controls select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+    #progress {
+      display: grid; grid-template-columns: minmax(0, 2.4fr) minmax(0, 1fr); gap: 2rem 3.5rem; margin-top: 2.75rem;
+    }
+    #progress > section { min-width: 0; }
+    #metric-chart { position: relative; }
+    #metric-chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+    #metric-chart svg text { font: 12px var(--sans); fill: var(--muted); font-variant-numeric: tabular-nums; }
+    #metric-chart svg .value-label {
+      font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--bg); stroke-width: 4px;
+    }
     .chart-axis { stroke: var(--line); stroke-width: 1; }
-    .metric-line { fill: none; stroke: var(--accent); stroke-width: 2; }
-    .metric-point { fill: var(--accent); stroke: var(--bg); stroke-width: 2; cursor: pointer; }
-    .metric-point.selected, .metric-point:focus { stroke: var(--ink); stroke-width: 3; outline: none; }
-    .outcome-bar { display: flex; height: 16px; margin: 1rem 0; background: var(--panel); }
-    .outcome-bar > span { min-width: 0; }
-    .valid { color: var(--valid); --outcome: var(--valid); }
-    .invalid { color: var(--invalid); --outcome: var(--invalid); }
-    .unreviewed { color: var(--unreviewed); --outcome: var(--unreviewed); }
-    .outcome-bar > span { background: var(--outcome); }
-    .version-outcomes { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1rem 0; }
-    .version-outcomes button { margin: 0; min-width: 2rem; background: transparent; border: 1px solid var(--outcome); border-top-width: 4px; }
-    .trace { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .75rem; margin: .5rem 0; }
-    .trace > summary, .more > summary { cursor: pointer; overflow-wrap: anywhere; }
-    .more { margin: .4rem 0; color: var(--muted); }
-    .steps { list-style: none; margin: 0; padding: 0; }
-    .step { border-top: 1px solid var(--line); padding: .75rem 0; scroll-margin-top: 5rem; }
-    .step:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
-    .step h4, .call h5 { margin: 0 0 .4rem; font-size: 1em; overflow-wrap: anywhere; }
-    .step pre { margin: .3rem 0; padding: .5rem .75rem; }
-    .step > div > pre { font: inherit; }
-    .call { border-left: 3px solid var(--accent); padding-left: .75rem; margin: .75rem 0; }
-    .field { margin: .5rem 0 .2rem; color: var(--muted); }
-    .jumps { position: sticky; top: 0; background: var(--bg); padding: .3rem 0; max-height: 30vh; overflow-y: auto; }
-    .jumps button { padding: .2rem .5rem; margin: .15rem; }
-    @media (max-width: 850px) { #progress { grid-template-columns: 1fr; } }
-    @media (max-width: 450px) { body { padding: .75rem; } }
+    .chart-limit { stroke: var(--warn); stroke-width: 1.5; stroke-dasharray: 5 4; }
+    .metric-line { fill: none; stroke: var(--accent); stroke-width: 2; opacity: .55; }
+    .metric-point, .key-point { fill: var(--accent); stroke: var(--bg); stroke-width: 2; }
+    .metric-point { cursor: pointer; }
+    .dense .metric-point { stroke-width: 1; }
+    .metric-point.failed, .key-point.failed { fill: var(--bg); stroke: var(--warn); }
+    .metric-point.metric-point.selected, .key-point.selected { stroke: var(--ink); stroke-width: 2.5; }
+    .metric-point.metric-point:hover, .metric-point.metric-point:focus {
+      r: 7px; stroke: var(--accent); outline: none;
+    }
+    .chart-key { display: flex; flex-wrap: wrap; gap: .2rem 1.2rem; font-size: var(--small); color: var(--muted); }
+    .chart-key span { display: inline-flex; align-items: center; gap: .4rem; }
+    .chart-key svg { flex: none; width: 18px; height: 12px; }
+    .tip {
+      position: absolute; pointer-events: none; z-index: 2; width: max-content; max-width: min(280px, 80%);
+      padding: .5rem .7rem; font-size: var(--small); line-height: 1.45; overflow-wrap: anywhere;
+      color: var(--ink); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius);
+    }
+    .tip strong { display: block; }
+    .outcome-counts { margin: 1rem 0 .6rem; font-size: 13px; font-weight: 500; }
+    .outcome-bar { display: flex; gap: 2px; height: 8px; margin: .6rem 0 .9rem; }
+    .outcome-bar > span { min-width: 2px; background: currentColor; border-radius: 2px; }
+    .outcome-bar > .unreviewed { background: var(--line-strong); }
+    .version-outcomes {
+      display: flex; flex-wrap: wrap; gap: .3rem; margin: 1rem 0;
+    }
+    .version-outcomes button {
+      min-width: 2.1rem; padding: .16rem .4rem; font-size: 12px; font-variant-numeric: tabular-nums;
+      border-color: transparent; background: var(--valid-tint); color: var(--valid);
+    }
+    .version-outcomes .invalid { background: var(--invalid-tint); color: var(--invalid); }
+    .version-outcomes .over { background: var(--warn-tint); color: var(--warn); }
+    .version-outcomes .unreviewed {
+      background: transparent; border: 1px dashed var(--line-strong); color: var(--muted);
+    }
+    .version-outcomes button:hover, .version-outcomes button[aria-current] { border: 1px solid currentColor; }
+    .section-head { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.1rem; margin-bottom: .6rem; }
+    .section-head h2 { margin-right: auto !important; }
+    .section-head label {
+      display: flex; align-items: center; gap: .5rem; font-size: 13px; color: var(--muted); min-width: 0;
+    }
+    .section-head select { max-width: 17rem; min-width: 0; }
+    .count { font-weight: 400; color: var(--muted); font-variant-numeric: tabular-nums; }
+    input[type="search"] {
+      font: inherit; font-size: 13px; line-height: 1.3; width: 15rem; max-width: 100%; padding: .32rem .65rem;
+      color: var(--ink); background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius);
+    }
+    input[type="search"]::placeholder { color: var(--muted); opacity: 1; }
+    .candidate-table { margin: 0; }
+    .candidate-table.long { max-height: min(75vh, 720px); overflow-y: auto; border-bottom: 1px solid var(--line); }
+    .candidate-table table { margin: 0; }
+    .candidate-table thead th { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+    .candidate-table th { vertical-align: bottom; max-width: 11rem; overflow-wrap: break-word; }
+    .candidate-table tbody tr { cursor: pointer; }
+    .candidate-table tbody tr:hover { background: var(--panel); }
+    .candidate-table tbody tr[aria-current] { background: var(--panel); box-shadow: inset 3px 0 var(--ink); }
+    .candidate-table .version { width: 1%; color: var(--muted); }
+    .candidate-table .who { min-width: 14rem; }
+    .candidate-table .who button {
+      padding: 0; border: 0; background: none; font-size: 14px; font-weight: 600; text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .candidate-table .who button:hover, .linkish:hover { text-decoration: underline; text-underline-offset: 3px; }
+    .candidate-table .who .chosen { margin-left: .7rem; font-size: 13px; }
+    .candidate-table .clamp {
+      -webkit-line-clamp: 2; color: var(--ink-2); font-size: 13px; max-width: 34rem; margin: .1rem 0 0;
+    }
+    .candidate-table .id { white-space: nowrap; }
+    .sub { display: block; font-size: var(--small); font-weight: 400; color: var(--muted); }
+    .sub.limit { color: var(--warn); }
+    .right { text-align: right; }
+    #researcher-sessions h2 { margin-bottom: .75rem; }
+    #detail { border-top: 2px solid var(--ink); padding-top: 1.4rem; min-height: 100vh; }
+    #detail:empty { display: none; }
+    #detail:focus { outline: none; }
+    .detail-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .4rem 1.1rem; margin-bottom: .6rem; }
+    .detail-head h2 { font-size: 23px; letter-spacing: -.02em; margin: 0; }
+    .detail-head nav { display: flex; gap: .35rem; margin-left: auto; }
+    .detail-head button[disabled] { opacity: .45; cursor: default; }
+    .linkish { white-space: nowrap; padding: 0; border: 0; background: none; color: var(--accent); }
+    .linkish:hover { background: none; color: var(--accent); }
+    .source { font-family: var(--mono); font-size: 12px; }
+    .tabs {
+      display: flex; gap: 1.7rem; margin: 1.3rem 0 1.6rem; border-bottom: 1px solid var(--line); overflow-x: auto;
+    }
+    .tabs button {
+      flex: none; padding: .5rem 0 .6rem; font-size: 14px; color: var(--muted); background: none;
+      border: 0; border-bottom: 2px solid transparent; border-radius: 0; margin-bottom: -1px;
+    }
+    .tabs button:hover { color: var(--ink); }
+    .tabs button[aria-selected="true"] { color: var(--ink); font-weight: 600; border-bottom-color: var(--ink); }
+    .tabs button:focus-visible { outline-offset: -2px; }
+    [role="tabpanel"] > :first-child, [role="tabpanel"] > :first-child > :is(h2, h3):first-child, .why > * > :first-child {
+      margin-top: 0;
+    }
+    [role="tabpanel"] .section-head h2 { margin-block: 0; }
+    [role="tabpanel"] > div > .table-scroll:first-child > table,
+    [role="tabpanel"] > div > div:first-child > .table-scroll:first-child > table { margin-top: 0; }
+    [role="tabpanel"] h2:not(:first-child) {
+      margin: 3rem 0 .5rem; padding-top: 1.2rem; border-top: 1px solid var(--line);
+    }
+    [role="tabpanel"] h2 + div > h3:first-child { margin-top: 1rem; }
+    [role="tabpanel"] h3 { margin: 2.25rem 0 .6rem; }
+    .why { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1.5rem 3.5rem; }
+    .why h3 { font-size: var(--small); font-weight: 500; color: var(--muted); letter-spacing: 0; margin: 0 0 .4rem; }
+    .prose { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 68ch; margin: 0 0 1.1rem; }
+    .prose.lead { font-size: 17px; line-height: 1.5; }
+    .verdict { padding-bottom: .9rem; margin-bottom: .9rem; border-bottom: 1px solid var(--line); }
+    .verdict:last-of-type { border-bottom: 0; margin-bottom: 0; }
+    .verdict .state { font-size: 15px; font-weight: 600; }
+    .verdict > p { margin: .35rem 0 0; padding-left: 1.5rem; }
+    .verdict ul { list-style: none; margin: .35rem 0 0; padding: 0 0 0 1.5rem; }
+    .verdict li { margin: .25rem 0; overflow-wrap: anywhere; }
+    .verdict details { margin: .4rem 0 0 1.5rem; }
+    .raw { margin: .75rem 0; font-size: 13px; }
+    .raw > summary { color: var(--muted); width: fit-content; }
+    .raw > summary:hover { color: var(--ink); }
+    #detail th:first-child, #detail td:first-child { padding-left: 0; }
+    .metric-table table { margin: 0 0 1rem; }
+    .metric-table .name { font-weight: 500; overflow-wrap: break-word; }
+    .metric-list { display: grid; gap: .3rem; font-variant-numeric: tabular-nums; }
+    .metric-list div { overflow-wrap: anywhere; }
+    .gallery {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 1.4rem 1.5rem;
+    }
+    .artifact-preview { margin: 0; min-width: 0; }
+    .artifact-preview.wide { grid-column: 1 / -1; }
+    .artifact-preview button {
+      display: block; width: 100%; padding: 0; overflow: hidden; background: var(--raised); border-color: var(--line);
+    }
+    .artifact-preview img { display: block; width: 100%; height: auto; }
+    .artifact-preview figcaption {
+      margin-top: .4rem; font-size: var(--small); color: var(--muted); overflow-wrap: anywhere;
+    }
+    .diff-file { margin: 1rem 0; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+    .diff-file > summary {
+      display: flex; gap: .9rem; padding: .5rem .9rem; background: var(--panel); font: 500 12.5px var(--mono);
+    }
+    .diff-file > summary, .call > summary, .reasoning > summary, .more > summary { align-items: center; }
+    :is(.diff-file, .call, .reasoning, .more) > summary::before { margin: 0; }
+    .diff-file > summary span:first-child { margin-right: auto; overflow-wrap: anywhere; min-width: 0; }
+    .added { color: var(--valid); }
+    .removed { color: var(--invalid); }
+    .diff {
+      margin: 0; padding: .4rem 0; background: var(--raised); border-top: 1px solid var(--line); border-radius: 0;
+    }
+    .diff > span {
+      display: block; padding: 0 .9rem 0 4.6rem; text-indent: -1ch; min-height: 1.5em; position: relative;
+    }
+    .diff > span::before {
+      content: attr(data-line); position: absolute; left: 0; width: 3.1rem; text-align: right; text-indent: 0; color: var(--muted);
+    }
+    :is(.diff, .patch) .added { background: var(--valid-tint); color: color-mix(in srgb, var(--valid) 55%, var(--ink)); }
+    :is(.diff, .patch) .removed {
+      background: var(--invalid-tint); color: color-mix(in srgb, var(--invalid) 55%, var(--ink));
+    }
+    .diff .joined { background: var(--warn-tint); color: var(--warn); }
+    .diff .hunk, .diff .path { color: var(--muted); }
+    .attempts { border-top: 1px solid var(--line); }
+    .attempts details { margin: 0; border-bottom: 1px solid var(--line); }
+    .attempts summary { padding: .5rem .25rem; font-size: 13px; overflow-wrap: anywhere; }
+    .attempts summary:hover { background: var(--panel); }
+    @media (max-width: 1000px) {
+      .best { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+      .best > div:last-child { grid-column: 1 / -1; padding: 1rem 0; border: 0; border-top: 1px solid var(--line); }
+      .best .facts.rows { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .45rem 2.5rem; }
+      #progress, .why { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 700px) {
+      body { padding: 1rem 1rem 4rem; }
+      h1 { font-size: 22px; margin-top: 1.5rem; }
+      .best { grid-template-columns: minmax(0, 1fr); }
+      .best > div, .best > div:last-child { padding: 1rem 0; border-left: 0; }
+      .best > div + div { border-top: 1px solid var(--line); }
+      .detail-head nav { margin-left: 0; width: 100%; } .detail-head nav .quiet { padding-left: 0; }
+      .tabs { gap: 1rem; } .tabs button { font-size: 13.5px; }
+      .section-head label, .section-head input { flex: 1 1 100%; }
+      .section-head select { flex: 1; max-width: none; }
+      .candidate-table, .candidate-table table, .candidate-table tbody { display: block; }
+      .candidate-table thead { display: none; }
+      .candidate-table tbody tr {
+        display: grid; grid-template-columns: 1.4rem repeat(3, minmax(0, 1fr)); gap: .4rem .75rem; padding: .8rem .5rem;
+        border-bottom: 1px solid var(--line);
+      }
+      .candidate-table td { padding: 0; border: 0; text-align: left; min-width: 0; overflow-wrap: anywhere; }
+      .candidate-table .version { grid-row: 1; width: auto; }
+      .candidate-table .who { grid-column: 2 / -1; min-width: 0; }
+      .candidate-table td[data-name] { font-size: 13px; }
+      .candidate-table td[data-name]:nth-child(3n) { grid-column: 2; }
+      .candidate-table td[data-name]::before {
+        content: attr(data-name); display: block; font-size: var(--small); color: var(--muted);
+      }
+      .diff > span { padding-left: 1.6rem; }
+      .diff > span::before { content: none; }
+    }
+    /* Agent traces: a quiet row while closed; open, a time rail on the left and one line per tool call. */
+    .trace { margin: 0; border-bottom: 1px solid var(--line); }
+    :not(.trace) + .trace { border-top: 1px solid var(--line); }
+    .trace > summary, .trace.missing {
+      display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem 1.25rem; padding: .65rem .5rem;
+      overflow-wrap: anywhere;
+    }
+    .trace > summary:hover { background: var(--panel); }
+    .trace-title { flex: 1 1 22rem; min-width: 0; padding-left: 1.15rem; position: relative; color: var(--ink-2); }
+    .trace-title strong { font-weight: 600; color: var(--ink); }
+    .trace-title .good { color: var(--valid); font-weight: 500; }
+    .trace-title .bad { color: var(--invalid); font-weight: 500; }
+    .trace[open] > summary > .trace-usage { display: none; }
+    .trace-usage { color: var(--muted); font-size: var(--small); font-variant-numeric: tabular-nums; }
+    .trace > summary::before { content: none; }
+    .trace > summary > .trace-title::before { position: absolute; left: .1rem; top: .5em; margin: 0; }
+    .trace[open] { padding-bottom: 2.5rem; }
+    .trace > p, .trace > pre { margin: .5rem; }
+    .trace button.quiet, .more > summary { font-size: var(--small); }
+    .trace-facts {
+      justify-content: flex-end;
+      display: flex; flex-wrap: wrap; align-items: center; gap: .35rem 1.4rem; padding: .5rem; font-size: 13px;
+    }
+    .fact-list { display: flex; flex: 1 1 26rem; flex-wrap: wrap; gap: .25rem 1.4rem; }
+    .fact-list > span { color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .trace-facts b { font-weight: 500; color: var(--ink); }
+    .trace-note { margin: 0; padding: 0 .5rem .5rem; color: var(--muted); font-size: var(--small); }
+    /* A closed disclosure sits at the end of its row; open, it takes a full line below. */
+    .more { margin: 0; min-width: 0; }
+    .more > summary {
+      display: inline-flex; align-items: center; gap: .5em; padding: .1rem .35rem; border-radius: var(--radius);
+      color: var(--muted);
+    }
+    .more > summary:hover { background: var(--panel); color: var(--ink); }
+    .more[open] { flex: 1 0 100%; order: 9; margin-left: 0; }
+    .overview { padding: .35rem .5rem .75rem; font-size: 12px; color: var(--muted); }
+    .overview svg {
+      display: block; width: 100%; height: 22px; background: var(--panel); border-radius: 3px; cursor: pointer;
+    }
+    .overview line { vector-effect: non-scaling-stroke; stroke: var(--line-strong); stroke-width: 1.5; }
+    .overview .mark-edit { stroke: var(--ink-2); stroke-width: 2.5; }
+    .overview .mark-submission { stroke: var(--ink); stroke-width: 5; }
+    .overview .mark-failed { stroke: var(--invalid); stroke-width: 2.5; stroke-dasharray: 3 2; }
+    .overview > div { display: flex; gap: .2rem 1rem; margin-top: .3rem; }
+    .overview > div > span { display: flex; align-items: center; gap: .4em; }
+    .overview > div > span:last-child { margin-left: auto; }
+    .overview i { width: 0; height: 10px; border-left: 1.5px solid var(--line-strong); }
+    .overview .mark-edit {
+      border-left: 2.5px solid var(--ink-2); } .overview .mark-submission { border-left: 5px solid var(--ink);
+    }
+    .overview .mark-failed { border-left: 2.5px dashed var(--invalid); }
+    .jumps {
+      position: sticky; top: var(--sticky-top, 0px); z-index: 1; display: flex; align-items: center;
+      gap: .25rem 1.25rem;
+      padding: .35rem .5rem; background: var(--bg); border-block: 1px solid var(--line); font-size: var(--small);
+    }
+    .transcript .transcript .jumps { position: static; }
+    .jump-group { display: flex; align-items: center; min-width: 0; gap: .15rem; }
+    .jump-group.first { max-width: 50%; }
+    .to-top { flex: none; }
+    .jump-group > span { white-space: nowrap; color: var(--muted); margin-right: .35rem; }
+    .jump-group b { color: var(--ink); font-weight: 600; }
+    .chips { display: flex; min-width: 0; overflow-x: auto; scrollbar-width: none; position: relative; padding: 3px; }
+    .chips button { flex: none; white-space: nowrap; }
+    .jumps button { padding: .15rem .45rem; }
+    .chips button[aria-current] { color: var(--accent); background: var(--accent-tint); }
+    .fold-all { margin-left: auto; white-space: nowrap; }
+    .steps { list-style: none; margin: 0; padding: 1rem 0 0; }
+    .step { position: relative; padding: 0 .5rem 1.5rem 6rem; }
+    .untimed .step { padding-left: 1.6rem; }
+    .untimed .step::before { left: 0; }
+    .untimed .step::after { left: 4px; }
+    .step:focus { outline: none; }
+    .step:focus-visible { outline: 2px solid var(--accent); }
+    .step::after {
+      content: ""; position: absolute; left: 4.9rem; top: 1rem; bottom: -.4rem; width: 1px;
+      background: var(--line);
+    }
+    .step:last-child::after { display: none; }
+    .step::before {
+      content: ""; position: absolute; z-index: 1; left: calc(4.9rem - 4px); top: .42rem; width: 9px; height: 9px;
+      border: 2px solid var(--line-strong); border-radius: 50%; background: var(--bg);
+    }
+    .step.submits::before { border-color: var(--ink); background: var(--ink); }
+    .step[aria-current]::before { border-color: var(--accent); }
+    .step[aria-current] .when { color: var(--accent); }
+    .step-top {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 0 1rem; font-size: var(--small);
+      color: var(--muted);
+    }
+    .step-top h4 {
+      margin: 0; font-size: inherit; font-weight: 500; letter-spacing: 0; line-height: 1.75; color: var(--ink-2);
+    }
+    .step-json:not([open]) { margin-left: auto; }
+    .step-top > span { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+    .when {
+      position: absolute; left: 0; top: .1rem; width: 4.25rem; text-align: right; font: 12px/1.6 var(--mono);
+      white-space: nowrap;
+    }
+    .reasoning { margin: .1rem 0 .3rem; color: var(--ink-2); }
+    .reasoning > summary, .call > summary { display: flex; align-items: center; gap: .65rem; }
+    .reasoning > summary { font-size: 13px; color: var(--muted); padding: .15rem 0; }
+    .reasoning > summary > span:last-child {
+      min-width: 0; overflow: clip; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .reasoning > summary:hover { color: var(--ink); }
+    .reasoning[open] > summary > .preview { display: none; }
+    .reasoning > :not(summary) { padding-left: 1.05rem; font-size: 14px; }
+    .rendered { font-size: 15px; line-height: 1.6; max-width: 78ch; overflow-wrap: anywhere; }
+    .rendered p, .rendered ul, .rendered ol { margin: .3rem 0 .55rem; white-space: pre-wrap; }
+    .rendered .language { font-size: 12px; color: var(--muted); margin-bottom: 0; }
+    .trace-media { margin: .5rem 0; }
+    .trace-media img { display: block; max-width: min(100%, 640px); max-height: 480px; border: 1px solid var(--line);
+      border-radius: var(--radius); }
+    .trace-media audio { display: block; width: min(100%, 420px); }
+    .trace-media figcaption { font-size: 12.5px; color: var(--muted); margin-top: .3rem; overflow-wrap: anywhere; }
+    .rendered .heading { font-weight: 600; margin-top: .8rem; }
+    .rendered ul, .rendered ol { padding-left: 1.4rem; } .rendered ul { list-style: disc; }
+    .rendered li { margin: .15rem 0; }
+    .rendered code { font-size: .87em; background: var(--panel); border-radius: 3px; padding: .08em .3em; }
+    .call { margin: .3rem 0; background: var(--tool); border: 1px solid transparent; border-radius: var(--radius); }
+    .call[open] { border-color: var(--tool-line); margin: .5rem 0; }
+    .call > summary {
+      padding: .35rem .7rem; min-width: 0; border-radius: var(--radius); font: 12.5px/1.6 var(--mono);
+    }
+    .call > summary:hover { background: var(--tool-line); }
+    .call-name { flex: 0 1 auto; font-weight: 600; overflow-wrap: anywhere; }
+    .call-hint {
+      flex: 1 1 0; min-width: 0; color: var(--ink-2); overflow: clip; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .call-end {
+      flex: none; max-width: 50%; margin-left: auto; font: 12.5px/1.6 var(--sans); color: var(--muted);
+      overflow-wrap: anywhere;
+    }
+    .record { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .9rem; font-size: 13px; margin: .5rem 0; }
+    .call-end.bad { color: var(--invalid); font-weight: 600; }
+    .call-body { padding: .1rem .7rem .7rem; }
+    .call-body > p { margin: .5rem 0 0; color: var(--ink-2); font-size: 13px; }
+    .argument-row { display: grid; grid-template-columns: 7.5rem minmax(0, 1fr); gap: .1rem .75rem; padding: .15rem 0; }
+    .argument-row > span { color: var(--muted); font-size: var(--small); overflow-wrap: anywhere; }
+    .argument-row > code { overflow-wrap: anywhere; white-space: pre-wrap; }
+    .argument-row.long, .argument-row.nested { grid-template-columns: minmax(0, 1fr); padding-top: .4rem; }
+    .argument-row.nested > div { padding-left: .75rem; border-left: 1px solid var(--tool-line); }
+    .step pre, .trace-facts pre { margin: .15rem 0; padding: .55rem .75rem; }
+    .call-body > .more > summary { padding-left: .1rem; }
+    .call-body pre { background: var(--bg); }
+    .fold > button { margin: .1rem 0 0 -.3rem; padding: .1rem .35rem; color: var(--accent); }
+    .patch > span { display: block; margin: 0 -.75rem; padding: 0 .75rem; }
+    .patch .where { color: var(--muted); }
+    @media (max-width: 700px) {
+      .trace > summary, .trace-facts, .overview, .jumps, .trace-note { padding-inline: 0; }
+      .fact-list { flex-basis: 100%; } .trace-facts { justify-content: flex-start; }
+      .trace-facts > button { padding-inline: 0; } .trace-facts > .more > summary { padding-left: 0; }
+      .trace-usage { padding-left: 1.15rem; }
+      .jumps { flex-wrap: wrap; }
+      .jump-group, .jump-group.first { flex: 1 1 100%; max-width: none; }
+      .to-top { display: none; }
+      .jump-group:nth-last-child(2) { flex: 1 1 0; }
+      .step { padding: 0 0 1.25rem 1.15rem; }
+      .step::before { left: 0; } .step::after { left: 4px; }
+      .when { position: static; width: auto; order: -1; }
+      .step-top { gap: 0 .75rem; }
+      .rendered { font-size: 14.5px; }
+      .argument-row { grid-template-columns: 5rem minmax(0, 1fr); }
+    }
   </style>
-  <header><h1>Research evidence</h1><button id="theme-toggle" aria-label="Toggle color theme" title="Toggle color theme">◐</button></header>
+  <header>
+    <p class="brand">Research evidence</p>
+    <label id="session-picker" hidden>Session <select id="session"></select></label>
+    <button id="theme-toggle" class="quiet" aria-label="Toggle color theme" title="Toggle color theme">
+      <svg class="sun" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="3.4" /><path
+        d="M10 1.8v1.8M10 16.4v1.8M1.8 10h1.8M16.4 10h1.8M4.2 4.2l1.3 1.3M14.5 14.5l1.3 1.3M4.2 15.8l1.3-1.3M14.5 5.5l1.3-1.3" /></svg>
+      <svg class="moon" viewBox="0 0 20 20" aria-hidden="true"><path
+        d="M16.6 12.2A7.2 7.2 0 0 1 7.8 3.4a7.2 7.2 0 1 0 8.8 8.8Z" /></svg>
+    </button>
+  </header>
+  <div id="outcome"></div>
   <div id="summary"></div>
   <div id="warnings"></div>
-  <label
-    >Session
-    <select id="session"></select
-  ></label>
   <div id="candidates"></div>
   <main id="detail"></main>
   <script>
     const embedded = __RESEARCH_DATA__,
-      embeddedText = new Map(Object.values(embedded?.snapshot_trajectories || {}).map(x => [x.sha256, x.raw]));
+      embeddedTraces = new Map(Object.values(embedded?.snapshot_trajectories || {}).map(x => [x.sha256, x]));
     const el = (tag, text) => {
       const n = document.createElement(tag);
       if (text !== undefined) n.textContent = text;
@@ -195,12 +576,153 @@
     }
     const numeric = value => typeof value === "number" && Number.isFinite(value);
     const currentEvidence = (s, c) => c.evidence.find(e => e.contract === s.contract_hash);
+    const measured = e => e?.validity === "valid" && e.evaluation === "completed";
+    const words = value => String(value).replaceAll("_", " ");
+    const sentence = value => { const text = words(value); return text.charAt(0).toUpperCase() + text.slice(1); };
+    const plural = (n, one, many) => n + " " + (n === 1 ? one : many || one + "s");
+    // An element with a class and children. Strings become text nodes, so run data is never read as markup.
+    function build(tag, className, ...children) {
+      const node = el(tag);
+      if (className) node.className = className;
+      node.append(...children.filter(child => child !== null && child !== undefined && child !== false));
+      return node;
+    }
+    // Six significant digits, marked when rounded, with the full value in the title.
+    function numberText(value) {
+      if (!numeric(value)) return document.createTextNode(value == null ? "—" : JSON.stringify(value));
+      const rounded = Number(value.toPrecision(6)), size = Math.abs(rounded);
+      const text = size && (size < 1e-4 || size >= 1e9) ? rounded.toExponential() : String(rounded);
+      const node = build("span", "num", rounded !== value && build("span", "approx", "≈"), text);
+      node.title = "Full value: " + value;
+      return node;
+    }
+    // Long metric names may break after a separator.
+    const breakable = name => name.length < 18 ? [name]
+      : name.split(/(?<=[_./:-])/).flatMap((piece, i) => i ? [el("wbr"), piece] : [piece]);
+    const signed = value => (value > 0 ? "+" : value < 0 ? "−" : "±") + Number(Math.abs(value).toPrecision(4));
+    // The change from one measurement to another, with a percentage only where one means something.
+    function changeText(value, from) {
+      const delta = value - from;
+      if (!numeric(delta)) return "—";
+      return signed(delta) + (delta && from > 0 && value >= 0 ? ` (${signed(100 * delta / from)}%)` : "");
+    }
+    const preference = direction => ({ min: "Lower is better", max: "Higher is better" })[direction] ?? null;
+    function limits(metric) {
+      const range = [["minimum", "at least "], ["maximum", "at most "]]
+        .filter(([key]) => metric?.[key] != null).map(([key, text]) => text + metric[key]);
+      if (!range.length) return null;
+      return range.join(", ") + (metric.bounds_scope === "mean" ? " on average" : " in each evaluation");
+    }
+    function metricChoices(s) {
+      const choices = (s.metrics || []).map(m => ({ ...m }));
+      for (const c of s.candidates) for (const name of Object.keys(currentEvidence(s, c)?.metrics || {})) {
+        if (!choices.some(m => m.name === name)) choices.push({ name });
+      }
+      const policy = s.objective_policy;
+      if (policy) choices.push({ name: "Objective score", direction: policy.direction, score: true });
+      const primary = policy?.score?.metric;
+      const preferred = choices.findIndex(m => primary ? !m.score && m.name === primary : m.score);
+      return { choices, primary: choices[preferred] || choices[0] };
+    }
+    const measurement = (choice, e) => !choice ? undefined : choice.score ? e?.score : e?.metrics?.[choice.name];
+    const selectedId = s => s.selected?.[s.contract_hash];
+    const startingVersion = s => s.role === "research" ? s.candidates[0] : undefined;
+    // One word for how a candidate stands in the current setup. Each has its own mark, so color is never needed.
+    function standing(e) {
+      if (e?.validity === "invalid") return { key: "invalid", mark: "✕", word: "Invalid" };
+      if (e?.validity !== "valid") return { key: "unreviewed", mark: "○", word: "No verdict" };
+      return e.feasible === false ? { key: "limit", mark: "!", word: "Limit failed" }
+        : { key: "valid", mark: "✓", word: "Valid" };
+    }
+    // How the candidate's measurement compares, by the first metric of the objective on which the two differ.
+    function comparison(s, a, b) {
+      const { choices, primary } = metricChoices(s), x = currentEvidence(s, a), y = currentEvidence(s, b);
+      if (!primary || !measured(x) || !measured(y)) return null;
+      const ties = (s.objective_policy?.tie_breakers || []).map(tie => choices.find(m => m.name === tie.name));
+      const order = [primary, ...ties].filter(m => m && ["min", "max"].includes(m.direction));
+      for (const metric of order) {
+        const [own, other] = [measurement(metric, x), measurement(metric, y)];
+        if (!numeric(own) || !numeric(other)) return null;
+        if (own !== other) return { metric, own, other, tied: metric !== primary && primary,
+          better: metric.direction === "min" ? own < other : own > other };
+      }
+      return null;
+    }
+    // The best measured candidate that met every limit, leaving one out.
+    function runnerUp(s, best) {
+      const others = s.candidates.filter(c => c !== best && currentEvidence(s, c)?.feasible !== false &&
+        numeric(measurement(metricChoices(s).primary, currentEvidence(s, c))) && comparison(s, best, c));
+      return others.reduce((a, b) => a && !comparison(s, b, a)?.better ? a : b, null);
+    }
+    function comparisonText(s, a, b) {
+      const found = comparison(s, a, b);
+      if (!found) return null;
+      const { metric, own, other, tied } = found;
+      return build("p", "", tied && `Tied on ${tied.name}. `, metric.name + " ", numberText(own), "; ", b.id + " has ",
+        numberText(other), ". ", preference(metric.direction) + ".");
+    }
+    function stateTag({ key, mark, word }) {
+      const sign = build("span", "mark", mark); sign.setAttribute("aria-hidden", "true");
+      return build("span", "state " + key, sign, word);
+    }
+    const chosenTag = () => stateTag({ key: "chosen", mark: "◆", word: "Selected" });
+    function facts(pairs, className) {
+      return build("dl", "facts " + (className || ""),
+        ...pairs.filter(pair => pair && pair[1] != null)
+          .map(([name, value]) => build("div", "", el("dt", name), build("dd", "", value))));
+    }
+    function rawJson(title, value) {
+      const node = build("details", "raw", el("summary", title));
+      node.ontoggle = () => { if (node.children.length === 1) node.append(json(value)); };
+      return node;
+    }
     function openCandidate(s, c) {
       showCandidate(s, c);
       const detail = document.querySelector("#detail");
       detail.tabIndex = -1;
       detail.scrollIntoView({ block: "start" });
       detail.focus({ preventScroll: true });
+    }
+    function outcome(s) {
+      const target = document.querySelector("#outcome"), title = s.assignment || s.id;
+      target.replaceChildren(el("h1", title));
+      if (s.objective_policy?.description && s.objective_policy.description !== title)
+        target.append(build("p", "muted", s.objective_policy.description));
+      const { choices, primary } = metricChoices(s), start = startingVersion(s);
+      const best = s.candidates.find(c => c.id === selectedId(s)), e = best && currentEvidence(s, best);
+      const who = build("div", "", build("p", "label", "Selected candidate"));
+      if (best) {
+        const open = el("button", "View candidate");
+        open.onclick = () => openCandidate(s, best);
+        const idea = best === start ? "This is the starting version. No later candidate is selected over it."
+          : best.proposal?.hypothesis;
+        who.append(el("h2", best.id), typeof idea === "string" ? build("p", "clamp", idea) : "", open);
+      } else who.append(el("h2", s.candidates.length ? "None selected yet" : "No candidates yet"));
+      const box = build("div", "best", who);
+      const value = primary && e ? measurement(primary, e) : undefined;
+      if (e && primary) {
+        const from = start && start !== best && measured(currentEvidence(s, start))
+          ? measurement(primary, currentEvidence(s, start)) : undefined;
+        const note = build("p");
+        if (numeric(value) && numeric(from))
+          note.append(el("strong", changeText(value, from)), " from ", numberText(from), " in the starting version.");
+        else if (start && start !== best)
+          note.append("The starting version has no completed measurement to compare with.");
+        const better = preference(primary.direction);
+        box.append(build("div", "", build("p", "label", ...breakable(primary.name)),
+          build("p", "hero", numberText(value)), note, better && build("p", "muted", better + ".")));
+      }
+      const used = new Set(e?.objective_metrics || []);
+      const others = choices.filter(m => !m.score && m !== primary && measurement(m, e) !== undefined);
+      const shown = others.filter(m => used.has(m.name) || limits(m)).slice(0, 4);
+      const side = build("div", "", facts([
+        ["Candidates", s.candidates.length + (start ? ", including the start" : "")],
+        ...shown.map(m => [m.name, build("span", "", numberText(measurement(m, e)),
+          limits(m) && build("span", "sub", limits(m)))]),
+        others.length > shown.length && ["Other metrics", others.length - shown.length + " in the candidate"],
+      ], "rows"));
+      box.append(side);
+      target.append(box);
     }
     function svgNode(tag, attributes, text) {
       const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -212,104 +734,147 @@
       ? value.toExponential(2) : Number(value.toPrecision(4)).toString();
     let resizeProgress = () => {};
     window.addEventListener("resize", () => resizeProgress());
-    function drawMetric(s, choice, axis, target) {
-      target.replaceChildren();
-      const measured = s.candidates.flatMap((candidate, index) => {
-        const evidence = currentEvidence(s, candidate);
-        const value = choice.score ? evidence?.score : evidence?.metrics?.[choice.name];
-        return evidence?.validity === "valid" && evidence.evaluation === "completed" && numeric(value)
-          ? [{ candidate, evidence, value, version: index + 1 }] : [];
+    function chartKey(items) {
+      return build("div", "chart-key", ...items.map(([text, shape]) => {
+        const icon = svgNode("svg", { viewBox: "0 0 18 12", "aria-hidden": "true" });
+        icon.append(shape);
+        return build("span", "", icon, text);
+      }));
+    }
+    function drawMetric(s, choice, axis, target, below) {
+      target.replaceChildren(); below.replaceChildren();
+      const results = s.candidates.flatMap((candidate, index) => {
+        const evidence = currentEvidence(s, candidate), value = measurement(choice, evidence);
+        return measured(evidence) && numeric(value) ? [{ candidate, evidence, value, version: index + 1 }] : [];
       });
       const points = axis === "time"
-        ? measured.filter(p => numeric(p.evidence.timing?.finished_at)) : measured;
-      const missingTimes = measured.length - points.length;
-      if (!points.length) target.append(el("p", "No completed measurements" + (axis === "time" ? " with recorded times." : " for this metric.")));
+        ? results.filter(p => numeric(p.evidence.timing?.finished_at)) : results;
+      const missingTimes = results.length - points.length, key = [];
+      if (!points.length) target.append(el("p",
+        "No completed measurements" + (axis === "time" ? " with recorded times." : " for this metric.")));
       else {
-        const width = Math.max(320, target.clientWidth || 640), right = width - 20;
-        const svg = svgNode("svg", { viewBox: `0 0 ${width} 250`, role: "group", "aria-label": "Metric progress" });
+        const width = Math.max(300, target.clientWidth || 640), right = width - 14, left = 66;
+        const svg = svgNode("svg", { viewBox: `0 0 ${width} 262`, class: points.length > 80 ? "dense" : "",
+          role: "group", "aria-label": "Metric progress" });
         const origin = axis === "time" ? Math.min(...points.map(p => p.evidence.timing.finished_at)) : 0;
         points.forEach(p => { p.x = axis === "time" ? p.evidence.timing.finished_at - origin : p.version; });
         points.sort((a, b) => a.x - b.x);
         const xMin = axis === "time" ? points[0].x : 1;
         const xMax = axis === "time" ? points.at(-1).x : s.candidates.length;
         const scale = points.reduce((n, p) => Math.max(n, Math.abs(p.value)), 1);
-        const low = points.reduce((n, p) => Math.min(n, p.value / scale), Infinity);
-        const high = points.reduce((n, p) => Math.max(n, p.value / scale), -Infinity);
+        let low = points.reduce((n, p) => Math.min(n, p.value / scale), Infinity);
+        let high = points.reduce((n, p) => Math.max(n, p.value / scale), -Infinity);
+        // A limit is drawn when it is near enough to the results to leave them readable.
+        const reach = high - low || .05, bounds = ["minimum", "maximum"].filter(name => numeric(choice[name]) &&
+          choice[name] / scale > low - reach && choice[name] / scale < high + reach);
+        for (const name of bounds) {
+          low = Math.min(low, choice[name] / scale); high = Math.max(high, choice[name] / scale);
+        }
         const padding = high === low ? .05 : (high - low) * .08;
-        const x = value => xMax === xMin ? (70 + right) / 2 : 70 + (value - xMin) / (xMax - xMin) * (right - 70);
-        const y = value => 200 - (value / scale - low + padding) / (high - low + 2 * padding) * 165;
-        svg.append(svgNode("line", { x1: 70, y1: 200, x2: right, y2: 200, class: "chart-axis" }));
+        const x = value => xMax === xMin ? (left + right) / 2
+          : left + 8 + (value - xMin) / (xMax - xMin) * (right - left - 16);
+        const y = value => 206 - (value / scale - low + padding) / (high - low + 2 * padding) * 184;
         const ticks = low === high ? [low] : [low, (low + high) / 2, high];
         for (const tick of ticks) {
           const value = tick * scale;
-          svg.append(svgNode("line", { x1: 70, y1: y(value), x2: right, y2: y(value), class: "chart-axis" }));
-          svg.append(svgNode("text", { x: 62, y: y(value) + 4, "text-anchor": "end" }, chartNumber(value)));
+          svg.append(svgNode("line", { x1: left, y1: y(value), x2: right, y2: y(value), class: "chart-axis" }));
+          svg.append(svgNode("text", { x: left - 10, y: y(value) + 4, "text-anchor": "end" }, chartNumber(value)));
         }
-        const xTicks = [...new Set([xMin, xMax])];
+        const middle = Math.round((xMin + xMax) / 2);
+        const xTicks = [...new Set(axis === "time" || xMax - xMin < 4 ? [xMin, xMax] : [xMin, middle, xMax])];
         for (const tick of xTicks) {
           const label = axis === "time" ? (tick < 60 ? chartNumber(tick) + "s" : chartNumber(tick / 60) + "m") : tick;
-          svg.append(svgNode("text", { x: x(tick), y: 220, "text-anchor": "middle" }, label));
+          svg.append(svgNode("text", { x: x(tick), y: 230, "text-anchor": "middle" }, label));
         }
-        svg.append(svgNode("text", { x: (70 + right) / 2, y: 245, "text-anchor": "middle" },
+        svg.append(svgNode("text", { x: (left + right) / 2, y: 254, "text-anchor": "middle" },
           axis === "time" ? "Time since first completed measurement" : "Saved version"));
-        svg.append(svgNode("polyline", { points: points.map(p => `${x(p.x)},${y(p.value)}`).join(" "), class: "metric-line" }));
+        for (const name of bounds) svg.append(svgNode("line",
+          { x1: left, y1: y(choice[name]), x2: right, y2: y(choice[name]), class: "chart-limit" }));
+        // The line steps through the best result so far, which only a stated direction can define.
+        const sign = { min: -1, max: 1 }[choice.direction];
+        let best = -Infinity, path = "";
+        for (const p of points) {
+          if (sign && (p.evidence.feasible === false || sign * p.value <= best)) continue;
+          best = sign * p.value;
+          path += path ? (sign ? `H${x(p.x)}V${y(p.value)}` : `L${x(p.x)},${y(p.value)}`)
+            : `M${x(p.x)},${y(p.value)}`;
+        }
+        if (path && points.length > 1) {
+          svg.append(svgNode("path", { d: path + (sign ? `H${x(xMax)}` : ""), class: "metric-line" }));
+          if (sign) key.push(["Best so far, limit failures excluded",
+            svgNode("path", { d: "M0 9H9V3H18", class: "metric-line" })]);
+        }
+        const tip = build("div", "tip"); tip.hidden = true; tip.setAttribute("aria-hidden", "true");
         for (const point of points) {
-          const selected = s.selected?.[s.contract_hash] === point.candidate.id;
-          const label = "Version " + point.version + " · " + point.candidate.id + ": " + choice.name + " = " + point.value +
-            (selected ? " · selected" : "") + (point.evidence.feasible === false ? " · metric limit failed" : "");
-          const circle = svgNode("circle", { cx: x(point.x), cy: y(point.value), r: 5,
-            class: "metric-point" + (selected ? " selected" : ""), tabindex: 0, role: "button",
+          const selected = selectedId(s) === point.candidate.id, failed = point.evidence.feasible === false;
+          const title = `Version ${point.version} · ${point.candidate.id}`;
+          const flags = (selected ? " · selected" : "") + (failed ? " · metric limit failed" : "");
+          const label = `${title}: ${choice.name} = ${point.value}${flags}`;
+          const circle = svgNode("circle", { cx: x(point.x), cy: y(point.value),
+            r: points.length > 80 && !selected ? 3 : 5.5, tabindex: 0, role: "button",
+            class: "metric-point" + (selected ? " selected" : "") + (failed ? " failed" : ""),
             "data-candidate": point.candidate.id, "aria-label": label });
-          circle.append(svgNode("title", {}, label));
           circle.onclick = () => openCandidate(s, point.candidate);
           circle.onkeydown = event => {
             if (["Enter", " "].includes(event.key)) { event.preventDefault(); openCandidate(s, point.candidate); }
           };
+          circle.onmouseenter = circle.onfocus = () => {
+            const idea = point.candidate.proposal?.hypothesis;
+            tip.replaceChildren(el("strong", title), `${choice.name}: ${chartNumber(point.value)}${flags}`,
+              typeof idea === "string" ? build("span", "sub clamp", idea) : "");
+            tip.hidden = false;
+            const across = x(point.x), beyond = across > width / 2;
+            tip.style.left = beyond ? "" : across + 14 + "px";
+            tip.style.right = beyond ? width - across + 14 + "px" : "";
+            tip.style.top = Math.max(0, Math.min(y(point.value) - 20, 150)) + "px";
+          };
+          circle.onmouseleave = circle.onblur = () => { tip.hidden = true; };
           svg.append(circle);
         }
-        target.append(svg);
+        for (const point of points.filter(p => p.candidate.id === selectedId(s))) {
+          const across = x(point.x), up = y(point.value);
+          svg.append(svgNode("text", { x: across, y: up + (up < 24 ? 22 : -12), class: "value-label",
+            "text-anchor": across > right - 40 ? "end" : across < left + 40 ? "start" : "middle" },
+            chartNumber(point.value)));
+        }
+        const dot = extra => svgNode("circle", { cx: 9, cy: 6, r: 4.2, class: "key-point" + extra });
+        if (points.some(p => p.candidate.id === selectedId(s))) key.push(["Selected", dot(" selected")]);
+        if (points.some(p => p.evidence.feasible === false)) key.push(["Limit failed", dot(" failed")]);
+        for (const name of bounds) key.push([sentence(name) + " " + choice[name],
+          svgNode("line", { x1: 0, y1: 6, x2: 18, y2: 6, class: "chart-limit" })]);
+        target.append(svg, tip); below.append(chartKey(key));
       }
-      const note = el("p", "Current setup; latest completed result per version. Missing results are omitted, not zero. " +
-        "Outlined point: selected. Click a point for evidence." +
-        (missingTimes ? ` ${missingTimes} measurement(s) lack timestamps.` : ""));
-      note.className = "muted";
-      target.append(note);
+      below.append(build("p", "note",
+        "Current setup; latest completed result per version. Missing results are omitted, not zero." +
+        (missingTimes ? ` ${missingTimes} measurement(s) lack timestamps.` : "")));
     }
     function progress(s, target) {
       const wrap = el("div"); wrap.id = "progress";
       const metric = el("section"), outcomes = el("section");
-      metric.append(el("h3", "Metric progress"));
-      const choices = (s.metrics || []).map(m => ({ name: m.name, direction: m.direction }));
-      for (const c of s.candidates) for (const name of Object.keys(currentEvidence(s, c)?.metrics || {})) {
-        if (!choices.some(m => m.name === name)) choices.push({ name });
-      }
-      if (s.objective_policy) choices.push({ name: "Objective score", direction: s.objective_policy.direction, score: true });
-      const controls = el("div"); controls.className = "chart-controls";
+      metric.append(el("h2", "Metric progress"));
+      const { choices, primary } = metricChoices(s);
+      const controls = build("div", "chart-controls");
       const select = el("select"); select.id = "progress-metric";
       choices.forEach((choice, index) => {
         const option = el("option", choice.name); option.value = index; select.append(option);
       });
-      const primary = s.objective_policy?.score?.metric;
-      const preferred = choices.findIndex(m => primary ? !m.score && m.name === primary : m.score);
-      if (preferred >= 0) select.value = preferred;
-      const metricLabel = el("label", "Metric "); metricLabel.append(select);
+      if (primary) select.value = choices.indexOf(primary);
       const axis = el("select"); axis.id = "progress-axis";
       for (const [value, text] of [["version", "Version order"], ["time", "Elapsed time"]]) {
         const option = el("option", text); option.value = value; axis.append(option);
       }
-      const axisLabel = el("label", "Show by "); axisLabel.append(axis);
-      controls.append(metricLabel, axisLabel);
-      const direction = el("p"), plot = el("div"); plot.id = "metric-chart";
+      const direction = el("span"), plot = el("div"), below = el("div"); plot.id = "metric-chart";
+      controls.append(build("label", "", "Metric", select), build("label", "", "Show by", axis), direction);
       const update = () => {
         const choice = choices[select.value];
-        direction.textContent = choice?.direction === "min" ? "Lower is better" : choice?.direction === "max" ? "Higher is better" : "Recorded values";
-        if (choice) drawMetric(s, choice, axis.value, plot);
+        direction.textContent = preference(choice?.direction) || "Recorded values";
+        if (choice) drawMetric(s, choice, axis.value, plot, below);
         else plot.replaceChildren(el("p", "No recorded metrics yet."));
       };
       select.onchange = axis.onchange = update;
-      metric.append(controls, direction, plot);
+      metric.append(controls, plot, below);
       outcomes.id = "proposal-outcomes";
-      outcomes.append(el("h3", "Proposal validity"));
+      outcomes.append(el("h2", "Proposal validity"));
       const proposals = s.role === "research" ? s.candidates.slice(1) : s.candidates;
       const counts = { valid: 0, invalid: 0, unreviewed: 0 };
       const rows = proposals.map(c => {
@@ -318,29 +883,123 @@
         counts[status]++; return { c, status };
       });
       const labels = { valid: "Valid", invalid: "Invalid", unreviewed: "No verdict" };
-      const summary = el("div"); summary.className = "outcome-counts";
-      const bar = el("div"); bar.className = "outcome-bar";
+      const summary = build("div", "outcome-counts"), bar = build("div", "outcome-bar");
       for (const [status, count] of Object.entries(counts)) {
-        const text = el("span", `${labels[status]}: ${count}`); text.className = status; text.dataset.outcome = status; summary.append(text);
-        if (count) { const segment = el("span"); segment.className = status; segment.style.width = 100 * count / proposals.length + "%"; segment.title = text.textContent; bar.append(segment); }
+        const text = build("span", status, `${labels[status]}: ${count}`); text.dataset.outcome = status;
+        summary.append(text);
+        if (!count) continue;
+        const segment = build("span", status);
+        segment.style.flex = count; segment.title = text.textContent; bar.append(segment);
       }
-      outcomes.append(summary, bar);
+      outcomes.append(summary, proposals.length ? bar : "");
       const reviewed = counts.valid + counts.invalid;
       outcomes.append(el("p", reviewed
         ? `${chartNumber(100 * counts.valid / reviewed)}% of reviewed proposals valid`
         : "No reviewed proposals yet."));
-      const versions = el("div"); versions.className = "version-outcomes";
+      const versions = build("div", "version-outcomes"), MANY_CHIPS = 50;
+      let anyOver = false;
       rows.forEach(({ c, status }, i) => {
-        const button = el("button", i + (s.role === "research" ? 2 : 1));
-        button.className = status; button.dataset.candidate = c.id;
-        button.title = button.ariaLabel = c.id + " · " + labels[status];
+        const over = status === "valid" && currentEvidence(s, c).feasible === false;
+        const button = build("button", status + (over ? " over" : ""),
+          i + (s.role === "research" ? 2 : 1) + (status === "invalid" ? " ✕" : over ? " !" : ""));
+        button.dataset.candidate = c.id; anyOver ||= over;
+        button.title = button.ariaLabel = c.id + " · " + labels[status] + (over ? " · Limit failed" : "");
         button.onclick = () => openCandidate(s, c); versions.append(button);
       });
+      if (rows.length > MANY_CHIPS + 10) {
+        const later = [...versions.children].slice(MANY_CHIPS), more = build("button", "quiet", `Show all ${rows.length}`);
+        later.forEach(node => { node.hidden = true; });
+        more.onclick = () => { later.forEach(node => { node.hidden = false; }); more.remove(); later[0].focus(); };
+        versions.append(more);
+      }
       outcomes.append(proposals.length ? versions : el("p", "No new versions yet."));
-      const scope = el("p", (s.role === "research" ? "Starting version excluded. " : "") + "Valid means rules passed, not selected.");
-      scope.className = "muted"; outcomes.append(scope);
+      outcomes.append(build("p", "note",
+        (s.role === "research" ? "Starting version excluded. " : "") + "Valid means rules passed, not selected." +
+        (anyOver ? " ! means a metric limit failed." : "")));
       wrap.append(metric, outcomes); target.append(wrap);
       update(); resizeProgress = update;
+    }
+    const MANY_CANDIDATES = 12, TABLE_METRICS = 4;
+    function candidateList(s, target) {
+      const section = el("section"), head = build("div", "section-head",
+        build("h2", "", "Candidates ", build("span", "count", String(s.candidates.length))));
+      section.id = "candidate-list";
+      const { choices, primary } = metricChoices(s), start = startingVersion(s);
+      const used = new Set(s.candidates.flatMap(c => currentEvidence(s, c)?.objective_metrics || []));
+      const present = choices.filter(m => (m === primary || !m.score) &&
+        s.candidates.some(c => measurement(m, currentEvidence(s, c)) != null));
+      const rank = m => m === primary ? 0 : used.has(m.name) || limits(m) ? 1 : 2;
+      const columns = [...present].sort((a, b) => rank(a) - rank(b)).slice(0, TABLE_METRICS);
+      const first = start && currentEvidence(s, start), from = measured(first) ? measurement(primary, first) : undefined;
+      const rows = s.candidates.map((c, index) => {
+        const e = currentEvidence(s, c), state = standing(e), idea = c.proposal?.hypothesis;
+        const open = el("button", c.id);
+        open.onclick = event => { event.stopPropagation(); openCandidate(s, c); };
+        const notes = [c.imported && "imported", c.status !== (e?.validity ?? null) && "status " + words(c.status),
+          e && e.evaluation !== "completed" && "evaluation " + words(e.evaluation || "not recorded")].filter(Boolean);
+        const cell = (name, ...children) => {
+          const td = build("td", "", ...children); td.dataset.name = name; return td;
+        };
+        const row = build("tr", "", build("td", "version num", String(index + 1)),
+          build("td", "who", open, selectedId(s) === c.id && chosenTag(),
+            typeof idea === "string" && build("p", "clamp", idea)),
+          cell("Status", stateTag(state), notes.length > 0 && build("span", "sub", notes.join(", "))),
+          ...columns.map(m => {
+            const value = measurement(m, e), compared = m === primary && c !== start && numeric(value) && numeric(from);
+            const failed = e?.constraint_failures?.some(text => text.startsWith(m.name + "="));
+            const td = cell(m.name, numberText(value), compared && build("span", "sub num", signed(value - from)),
+              failed && build("span", "sub limit", "! limit failed"));
+            td.classList.add("right"); return td;
+          }),
+          cell("Parent", build("span", "id", c.parent_id || "seed")),
+          cell("Repeats", e?.total_repeats == null ? "—" : String(e.total_repeats)));
+        row.dataset.row = c.id;
+        row.onclick = () => { if (!String(getSelection())) openCandidate(s, c); };
+        const text = [c.id, idea, state.word, selectedId(s) === c.id && "selected"].join(" ").toLowerCase();
+        return { row, e, index, text };
+      });
+      const body = el("tbody"), none = build("p", "muted", "No candidate matches.");
+      const heading = (text, className, note) => {
+        const th = build("th", className, ...breakable(text), note && build("span", "sub", note));
+        th.scope = "col"; return th;
+      };
+      const heads = build("tr", "", heading("Version", "version"), heading("Candidate"), heading("Status"),
+        ...columns.map(m => heading(m.name, "right", m === primary && numeric(from) ? "and change from the start" : limits(m))),
+        heading("Parent"), heading("Repeats"));
+      const grid = build("table", "", build("thead", "", heads), body);
+      const find = el("input"), order = el("select");
+      find.type = "search"; find.id = "candidate-find"; find.placeholder = "Find by id, idea or status";
+      find.setAttribute("aria-label", "Find a candidate");
+      order.id = "candidate-order"; order.append(build("option", "", "Version"));
+      for (const m of columns)
+        order.append(build("option", "", m.name + (m.direction === "min" ? ", lowest first" : ", highest first")));
+      const arrange = () => {
+        const metric = columns[order.selectedIndex - 1], sign = metric?.direction === "min" ? 1 : -1;
+        const wanted = find.value.trim().toLowerCase();
+        const value = item => { const v = measurement(metric, item.e); return numeric(v) ? sign * v : Infinity; };
+        const shown = rows.filter(item => item.text.includes(wanted));
+        if (metric) shown.sort((a, b) => value(a) - value(b) || a.index - b.index);
+        body.replaceChildren(...shown.map(item => item.row)); none.hidden = shown.length > 0;
+      };
+      find.oninput = order.onchange = arrange;
+      if (rows.length > MANY_CANDIDATES) head.append(find);
+      if (rows.length > 2 && columns.length) head.append(build("label", "", "Order by", order));
+      section.append(head);
+      target.append(section);
+      if (!rows.length) { section.append(build("p", "muted", "No candidates yet.")); return; }
+      arrange();
+      section.append(build("div", "table-scroll candidate-table" + (rows.length > MANY_CANDIDATES ? " long" : ""),
+        grid), none);
+      const hidden = present.length - columns.length;
+      section.append(build("p", "note",
+        "Results are for the current setup. Evaluations are completed unless the status says otherwise." +
+        (hidden > 0 ? ` ${plural(hidden, "more metric")} ${hidden === 1 ? "is" : "are"} in each candidate.` : "")));
+    }
+    function markOpen(c) {
+      for (const node of document.querySelectorAll("[data-row], .version-outcomes button")) {
+        if ((node.dataset.row || node.dataset.candidate) === c.id) node.setAttribute("aria-current", "true");
+        else node.removeAttribute("aria-current");
+      }
     }
     // ---- Agent traces: ATIF shown as a transcript. The saved text itself is never changed.
     const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -350,7 +1009,7 @@
       Object.entries(value).filter(([name, item]) => !shown.includes(name) && has(item)));
     // The agent writes this text, so it only ever becomes text nodes.
     async function traceText(metadata) {
-      const saved = embeddedText.get(metadata.sha256);
+      const saved = embeddedTraces.get(metadata.sha256)?.raw;
       if (saved !== undefined) return saved;
       if (embedded || !(metadata.saved_key || metadata.viewer_url)) return null;
       const reply = await fetch("/api/research/trajectories/" + metadata.sha256);
@@ -360,41 +1019,149 @@
       try { message = JSON.parse(body).error || JSON.parse(body).detail || message; } catch {}
       throw Error(message);
     }
-    function disclosure(title, fill, className) {
-      const node = el("details");
+    // Where each image or audio file named by an opened trajectory can be loaded from. A web address is never loaded.
+    const mediaAddress = new WeakMap();
+    function findMedia(value, sha256) {
+      if (value === null || typeof value !== "object") return;
+      if (["image", "audio"].includes(value.type) && typeof value.source?.path === "string" && !value.source.path.includes("://"))
+        mediaAddress.set(value.source, embedded ? embeddedTraces.get(sha256)?.media?.[value.source.path]
+          : `/api/research/trajectories/${sha256}/media?path=${encodeURIComponent(value.source.path)}`);
+      for (const child of Object.values(value)) findMedia(child, sha256);
+    }
+    function media(part) {
+      const { media_type: kind, path, ...others } = part.source, address = mediaAddress.get(part.source);
+      const figure = el("figure"), about = [part.type, kind || "unknown type", path || "no path",
+        numeric(others.duration_sec) ? others.duration_sec + " s" : null];
+      const caption = el("figcaption"), say = (...more) => {
+        caption.textContent = [...about, ...more].filter(has).join(" · ");
+      };
+      const missing = path?.includes?.("://") ? "at a web address, so not loaded" : "the file was not saved with the run";
+      figure.className = "trace-media"; say(address ? null : missing); figure.append(caption);
+      if (address) {
+        const view = el(part.type === "image" ? "img" : "audio");
+        if (part.type === "image") { view.loading = "lazy"; view.alt = "Image " + path; } else view.controls = true;
+        view.onerror = () => { view.remove(); say(missing); };
+        view.src = address; figure.prepend(view);
+      }
+      delete others.duration_sec;
+      moreFields(figure, { ...rest(part, ["type", "source"]), ...others }, []);
+      return figure;
+    }
+    // Numbers too large for this language to hold exactly stay as they were written.
+    const parseTrace = text => JSON.parse(text, /\d{16}/.test(text)
+      ? (key, value, context) => Number.isInteger(value) && !Number.isSafeInteger(value) ? context?.source ?? value : value
+      : undefined);
+    function disclosure(title, fill, className, open) {
+      const node = el("details"), head = el("summary");
       if (className) node.className = className;
-      node.append(el("summary", title));
+      head.append(...[title].flat());
+      node.append(head);
       let filled = false;
-      node.addEventListener("toggle", () => {
-        if (node.open && !filled) { filled = true; fill(node); }
-      });
+      const ready = () => { if (!filled) { filled = true; fill(node); } };
+      node.show = open => { if (open) ready(); node.open = open; };
+      head.addEventListener("click", ready);
+      node.addEventListener("toggle", () => { if (node.open) ready(); });
+      if (open) node.show(true);
       return node;
     }
-    const LONG_TEXT = 3000, LONG_LINES = 40;
-    function textBlock(text) {
-      const pre = el("pre", text);
-      const lines = text.split("\n", LONG_LINES + 1);
-      if (text.length <= LONG_TEXT && lines.length <= LONG_LINES) return pre;
-      const short = lines.slice(0, LONG_LINES).join("\n").slice(0, LONG_TEXT) + "\n…";
-      const wrap = el("div"), button = el("button");
+    const span = (className, text) => { const node = el("span", text); node.className = className; return node; };
+    const count = value => value.toLocaleString("en-US");
+    const dollars = value => "$" + (value > 0 && value < 1
+      ? String(Number(value.toPrecision(3))).padEnd(4, "0") : value.toFixed(2));
+    const asText = value => typeof value === "string" ? value : JSON.stringify(value) ?? "";
+    const oneLine = value => asText(value).slice(0, 400).replace(/\s+/g, " ").trim();
+    const LONG_LINES = 40, SHORT_LINES = 16, PLAIN_TEXT = 200000;
+    const plain = text => el("pre", text);
+    // Long text starts folded, and one button brings all of it.
+    function textBlock(text, draw = plain, limit = LONG_LINES) {
+      const lines = text.split("\n", limit + 1);
+      if (text.length <= limit * 75 && lines.length <= limit) return draw(text);
+      const short = lines.slice(0, limit).join("\n").slice(0, limit * 75) + "\n…";
+      const wrap = el("div"), box = el("div"), button = el("button");
+      wrap.className = "fold"; button.className = "quiet";
       const show = full => {
-        pre.textContent = full ? text : short;
-        button.textContent = full ? "Show less" : `Show all ${text.length.toLocaleString()} characters`;
+        box.replaceChildren(full && text.length > PLAIN_TEXT ? plain(text) : draw(full ? text : short));
+        button.textContent = full ? "Show less" : `Show all ${count(text.length)} characters`;
         button.setAttribute("aria-expanded", full);
-        button.onclick = () => show(!full);
+        button.onclick = () => { show(!full); if (full) button.scrollIntoView({ block: "nearest" }); };
       };
       show(false);
-      wrap.append(pre, button);
+      wrap.append(box, button);
       return wrap;
     }
-    const valueBlock = value => textBlock(typeof value === "string" ? value : JSON.stringify(value, null, 2) ?? String(value));
-    function content(value) {
+    // A small part of Markdown, built from nodes: headings, lists, fences, tables as saved, `code` and **bold**.
+    function inline(target, text) {
+      text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).forEach((part, index) => {
+        if (index % 2 === 0) target.append(part);
+        else if (part[0] === "`") target.append(el("code", part.slice(1, -1)));
+        else target.append(inline(el("strong"), part.slice(2, -2)));
+      });
+      return target;
+    }
+    function prose(text) {
+      const wrap = el("div"), lines = text.split("\n"); wrap.className = "rendered";
+      let paragraph = null, list = null, item = null;
+      const add = node => { paragraph = list = item = null; wrap.append(node); return node; };
+      for (let i = 0; i < lines.length; i++) {
+        const line = lines[i], fence = line.match(/^\s*(`{3,}|~{3,})(?!.*\1)(.*)/);
+        const bullet = line.match(/^(\s*)([-*+]|\d{1,6}[.)])\s+(.*)/);
+        const heading = line.match(/^#{1,6}\s+(.*)/);
+        if (fence) {
+          const code = [];
+          const closes = text => text.length >= fence[1].length && text === fence[1][0].repeat(text.length);
+          while (++i < lines.length && !closes(lines[i].trim())) code.push(lines[i]);
+          if (fence[2].trim()) add(el("p", fence[2].trim())).className = "language";
+          add(el("pre", code.join("\n")));
+        } else if (/^\s*\|/.test(line)) {
+          const rows = [line];
+          while (/^\s*\|/.test(lines[i + 1] ?? "")) rows.push(lines[++i]);
+          add(el("pre", rows.join("\n")));
+        } else if (heading) inline(add(el("p")), heading[1]).className = "heading";
+        else if (bullet) {
+          const tag = /\d/.test(bullet[2]) ? "ol" : "ul";
+          if (list?.localName !== tag) list = add(el(tag));
+          paragraph = null; item = el("li");
+          if (tag === "ol") item.value = parseInt(bullet[2]);
+          if (bullet[1]) item.style.marginLeft = Math.min(bullet[1].length, 12) * .55 + "em";
+          list.append(inline(item, bullet[3]));
+        } else if (!line.trim()) paragraph = item = null;
+        else if (item && /^\s/.test(line)) inline(item, "\n" + line.trim());
+        else if (paragraph) inline(paragraph, "\n" + line);
+        else { const next = add(el("p")); paragraph = inline(next, line); }
+      }
+      return wrap;
+    }
+    const isDiff = text => {
+      const start = text.slice(0, 20000);
+      return /^\*\*\* Begin Patch|^diff --git /m.test(start) || /^@@/m.test(start) && /^[+-]/m.test(start);
+    };
+    function diff(text) {
+      const pre = el("pre"); pre.className = "patch";
+      const lines = text.replace(/\n$/, "").split("\n");
+      let inside = false;
+      lines.forEach((line, i) => {
+        if (line.startsWith("--- ") && lines[i + 1]?.startsWith("+++ ") && lines[i + 2]?.startsWith("@@")) inside = false;
+        if (/^(diff --git |\*\*\* )/.test(line)) inside = /^\*\*\* (Add|Update) File/.test(line);
+        const where = /^(@@|diff --git |\*\*\* |index [\da-f]+\.\.)/.test(line)
+          || !inside && /^(---|\+\+\+) /.test(line);
+        if (line.startsWith("@@")) inside = true;
+        const kind = where ? "where" : line[0] === "+" ? "added" : line[0] === "-" ? "removed" : "";
+        pre.append(span(kind, line + "\n"));
+      });
+      return pre;
+    }
+    const valueBlock = value => {
+      const text = typeof value === "string" ? value : JSON.stringify(value, null, 2) ?? String(value);
+      return isDiff(text) ? textBlock(text, diff) : textBlock(text, plain, SHORT_LINES);
+    };
+    function content(value, block = valueBlock) {
       const wrap = el("div");
       for (const part of Array.isArray(value) ? value : [value]) {
         if (!has(part) || part === "") continue;
-        if (isObject(part) && part.type === "text" && typeof part.text === "string") wrap.append(textBlock(part.text));
-        else if (isObject(part) && ["image", "audio"].includes(part.type) && isObject(part.source))
-          wrap.append(el("p", `[${part.type} · ${part.source.media_type || "unknown type"} · ${part.source.path || "no path"}]`));
+        if (typeof part === "string") wrap.append(block(part));
+        else if (isObject(part) && part.type === "text" && typeof part.text === "string") {
+          wrap.append(block(part.text)); moreFields(wrap, part, ["type", "text"]);
+        } else if (isObject(part) && ["image", "audio"].includes(part.type) && isObject(part.source)) wrap.append(media(part));
         else wrap.append(valueBlock(part));
       }
       return wrap;
@@ -403,16 +1170,66 @@
       const extra = rest(value, shown);
       if (has(extra)) target.append(disclosure(title || "More fields", node => node.append(valueBlock(extra)), "more"));
     }
-    // What a call does, judged by its name, or by its text when the tool is a shell. Used only for the jump links.
+    // What a call does, judged by its name, or by its text when the tool is a shell. It decides only the jump links
+    // and what starts open.
     function callKind(call) {
       const name = String(call.function_name || ""), text = JSON.stringify(call.arguments ?? "");
       if (/record_candidate/i.test(name) || /mcp_proxy\.py\s+--call/.test(text)) return "submission";
-      if (/(edit|write|patch|str_?replace|create_?file)/i.test(name) && !/(stdin|todo|plan)/i.test(name)) return "edit";
+      if (/((?<!cr)edit|write|(?<!dis)patch|str_?replace|create_?file)/i.test(name)
+        && !/(stdin|todo|plan)/i.test(name)) return "edit";
       if (/apply_patch|\*\*\* Begin Patch/.test(text)) return "edit";
       return null;
     }
+    // The argument that says most about a call. Agents name these differently, so an unfamiliar one keeps its name.
+    function callHint(call, kind) {
+      const input = call.arguments;
+      if (!isObject(input)) return has(input) ? oneLine(input) : "";
+      const entries = Object.entries(input).filter(([, value]) => has(value) && value !== "");
+      const words = value => Array.isArray(value) && value.every(word => typeof word === "string")
+        ? /^(ba|z|da)?sh$/.test(value[0].split("/").at(-1)) && value.length === 3 ? value[2] : value.join(" ") : value;
+      const texts = entries.map(([name, value]) => [name, words(value)]).filter(([, value]) => typeof value === "string");
+      const find = pattern => texts.find(([name]) => pattern.test(name))?.[1];
+      const command = find(/^(cmd|command|script)$/i), path = find(/(^|_)(path|file|file_?name)$|^filePath$/i);
+      if (kind === "edit" && !path) {
+        const text = texts.map(([, value]) => value.slice(0, PLAIN_TEXT)).join("\n");
+        const files = [...text.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File: |\+\+\+ b\/)(.+)$/gm)].map(match => match[1]);
+        if (files.length) return oneLine([...new Set(files)].join(", "));
+      }
+      if (command) return oneLine(path && !/\s/.test(command) ? command + " " + path : command);
+      const known = path || find(/^(query|pattern|url|uri|search|regex|q|code)$/i);
+      if (known) return oneLine(known);
+      const [name, value] = entries.find(([, item]) => typeof item !== "object") || entries[0] || [];
+      return name === undefined ? "" : name + ": " + oneLine(value);
+    }
+    // A call failed only where a field says so: an exit code, an error flag, a status, or the header a shell tool puts
+    // before its output. What the output itself says is never judged.
+    function callFailure(call, results, step) {
+      const labels = [], extra = isObject(step.extra) ? step.extra : {};
+      const look = (value, depth) => {
+        if (!isObject(value) || depth > 3) return;
+        for (const [name, item] of Object.entries(value)) {
+          if (/(^|_)(exit|return)_?code$/i.test(name) && Number.isInteger(item) && item) labels.unshift("exit " + item);
+          else if (/(^|_)is_?error$/i.test(name) && item === true) labels.push("error");
+          else if (depth < 2 && name === "status" && /^(failed|error|errored|timed_?out|timeout)$/i.test(item))
+            labels.push(item);
+          else if (!/arguments$/.test(name)) look(item, depth + 1);
+        }
+      };
+      look(rest(call, ["arguments"]), 0);
+      for (const { result } of results) {
+        look(rest(result, ["content"]), 0);
+        const text = Array.isArray(result.content) ? result.content[0]?.text : result.content;
+        const header = typeof text === "string" && text.slice(0, 500).match(
+          /^(?:(?:Chunk ID|Wall time): .*\n)*(?:Process exited with code|Exit code:) (\d+)\n(?:[A-Z][\w ]*: .*\n)*Output:/);
+        if (header && Number(header[1])) labels.unshift("exit " + Number(header[1]));
+      }
+      const id = call.tool_call_id;
+      for (const value of Object.values(extra)) if (isObject(value) && Object.hasOwn(value, id)) look(value[id], 0);
+      if (step.tool_calls.length === 1) look(extra, 0);
+      return labels[0];
+    }
     function resultText(results) {
-      return results.map(({ result }) => typeof result.content === "string" ? result.content : JSON.stringify(result.content ?? "")).join("\n");
+      return results.map(({ result }) => asText(result.content ?? "")).join("\n");
     }
     const submittedCandidate = text => text.match(/candidate_id\\*"\s*:\s*\\*"(candidate-\d{4,12})/)?.[1];
     function pairResults(steps) {
@@ -435,91 +1252,303 @@
       });
       return { paired, loose };
     }
-    function transcript(document_, focus) {
+    // Times are read only from ISO dates; one without an offset is taken as UTC.
+    function readTime(value) {
+      if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d/.test(value)) return null;
+      const time = Date.parse(value.replace(" ", "T") + (/(z|[+-]\d\d:?\d\d)$/i.test(value) ? "" : "Z"));
+      return Number.isNaN(time) ? null : time;
+    }
+    function duration(ms) {
+      const s = Math.round(Math.abs(ms) / 1000), pad = n => String(n).padStart(2, "0");
+      return s < 60 ? s + "s" : s < 3600 ? `${Math.floor(s / 60)}m ${pad(s % 60)}s`
+        : s < 86400 ? `${Math.floor(s / 3600)}h ${pad(Math.floor(s / 60) % 60)}m`
+          : `${Math.floor(s / 86400)}d ${pad(Math.floor(s / 3600) % 24)}h`;
+    }
+    const elapsed = ms => (ms < 0 ? "−" : "+") + duration(ms);
+    const usageText = (input, cached, output, cost) => [
+      numeric(input) ? count(input) + " in" + (numeric(cached) ? ` (${count(cached)} cached)` : "") : null,
+      numeric(output) ? count(output) + " out" : null, numeric(cost) ? dollars(cost) : null].filter(has).join(" · ");
+    function argument(name, value, depth = 0) {
+      const row = el("div"), names = isObject(value) ? Object.keys(value) : [];
+      row.className = "argument-row"; row.append(span("", name));
+      const text = value === null || typeof value !== "object" ? String(value) : null;
+      if (names.length && names.length <= 12 && depth < 2) {
+        const inner = el("div"); row.classList.add("nested");
+        inner.append(...names.map(key => argument(key, value[key], depth + 1))); row.append(inner);
+      } else if (text !== null && text.length <= 300 && !text.includes("\n")) row.append(el("code", text || "(empty)"));
+      else { row.classList.add("long"); row.append(valueBlock(value)); }
+      return row;
+    }
+    // Old and new text given as two arguments read as one change: shared first and last lines stay unmarked.
+    function replacement(input) {
+      const find = side => Object.keys(input).find(name =>
+        new RegExp(`^${side}_?(string|str|text|content)?$`, "i").test(name) && typeof input[name] === "string");
+      const from = find("old"), to = find("new");
+      if (from === undefined || to === undefined) return null;
+      const ended = input[from].endsWith("\n") && input[to].endsWith("\n");
+      const [old, next] = [input[from], input[to]].map(text => text ? text.slice(0, ended ? -1 : undefined).split("\n") : []);
+      let head = 0, tail = 0;
+      while (head < old.length && head < next.length && old[head] === next[head]) head++;
+      while (tail < old.length - head && tail < next.length - head && old.at(-1 - tail) === next.at(-1 - tail)) tail++;
+      const mark = (sign, lines) => lines.map(line => sign + line);
+      const text = [...mark(" ", old.slice(0, head)), ...mark("-", old.slice(head, old.length - tail)),
+        ...mark("+", next.slice(head, next.length - tail)), ...mark(" ", tail ? old.slice(-tail) : [])].join("\n");
+      const row = el("div"); row.className = "argument-row long";
+      row.append(span("", `${from} → ${to}`), textBlock(text, diff));
+      return { names: [from, to], row };
+    }
+    function callRow(name, hint, end, fill, { open = false, bad = false } = {}) {
+      const parts = [span("call-name", name), span("call-hint", hint)];
+      if (end) parts.push(span("call-end" + (bad ? " bad" : ""), end));
+      return disclosure(parts, node => {
+        const body = el("div"); body.className = "call-body"; fill(body); node.append(body);
+      }, "call", open);
+    }
+    function callBody(body, call, results, index, steps) {
+      if (isObject(call.arguments)) {
+        const change = replacement(call.arguments);
+        if (change) body.append(change.row);
+        const others = Object.entries(call.arguments).filter(([name]) => !change?.names.includes(name));
+        body.append(...others.map(([name, value]) => argument(name, value)));
+      } else if (has(call.arguments)) body.append(valueBlock(call.arguments));
+      for (const { result, index: from } of results) {
+        const row = el("div"); row.className = "argument-row long";
+        row.append(span("", "Result" + (from === index ? "" : ` (from step ${steps[from].step_id ?? from + 1})`)),
+          has(result.content) && result.content !== "" ? content(result.content) : el("code", "Empty result"));
+        body.append(row);
+        moreFields(body, result, ["source_call_id", "content"], "More result fields");
+      }
+      if (!results.length) body.append(el("p", "No result was recorded for this call."));
+      if (has(call.tool_call_id)) body.append(argument("Call ID", call.tool_call_id));
+      moreFields(body, call, ["tool_call_id", "function_name", "arguments"], "More call fields");
+    }
+    // The whole session on one line: a shortcut for the pointer; the jump buttons and the list hold the same.
+    function overviewStrip(marks, times, go) {
+      const timed = times.every((time, i) => time !== null && (!i || time >= times[i - 1])) && times.at(-1) > times[0];
+      const at = index => timed ? (times[index] - times[0]) / (times.at(-1) - times[0]) : index / (times.length - 1);
+      const wrap = el("div"), foot = el("div"), svg = svgNode("svg", { viewBox: "0 0 1000 22",
+        preserveAspectRatio: "none", role: "img", "aria-label": "Overview of the steps" });
+      wrap.className = "overview"; svg.append(svgNode("title", {}, "Click to go to a step"));
+      foot.append(el("span", timed ? "Steps by time" : "Steps in order"));
+      for (const [kind, name, gap] of [["step", "step", 5], ["edit", "edit", 2], ["submission", "submission", 0],
+        ["failed", "failed call", 2]]) {
+        const own = marks.filter(mark => mark.kind === kind), key = el("span"), swatch = el("i");
+        for (const mark of own) {
+          const x = 8 + 984 * at(mark.index);
+          svg.append(svgNode("line", { x1: x, x2: x, y1: gap, y2: 22 - gap, class: "mark-" + kind }));
+        }
+        swatch.className = "mark-" + kind; key.append(swatch, name);
+        if (own.length) foot.append(key);
+      }
+      svg.onclick = event => {
+        const box = svg.getBoundingClientRect(), x = ((event.clientX - box.left) / box.width * 1000 - 8) / 984;
+        const far = mark => Math.abs(at(mark.index) - x);
+        go(marks.reduce((best, mark) => far(mark) < far(best) ? mark : best).item);
+      };
+      foot.append(el("span", timed ? elapsed(times.at(-1) - times[0]) : `${marks.length} steps`));
+      wrap.append(svg, foot);
+      return wrap;
+    }
+    function transcript(document_, focus, tools = [], title = null) {
       const wrap = el("div"); wrap.className = "transcript";
       const agent = isObject(document_.agent) ? document_.agent : {};
       const steps = Array.isArray(document_.steps) ? document_.steps : [];
-      wrap.append(el("p", [agent.name || "Unnamed agent", agent.version, agent.model_name,
-        steps.length + (steps.length === 1 ? " step" : " steps"), document_.schema_version].filter(has).join(" · ")));
-      moreFields(wrap, document_, ["steps", "subagent_trajectories"], "Session fields");
+      const known = step => isObject(step) &&
+        (has(step.source) || has(step.message) || has(step.tool_calls) || has(step.observation));
+      const times = steps.map(step => readTime(step?.timestamp)), readable = times.filter(time => time !== null);
+      const facts = el("div"), told = el("div"); facts.className = "trace-facts"; told.className = "fact-list";
+      const fact = (name, value) => {
+        const node = span("", name && name + " ");
+        node.append(el("b", value)); told.append(node);
+      };
+      const edge = pick => readable.reduce((a, b) => pick(a, b));
+      fact("", [agent.name || "Unnamed agent", agent.version].filter(has).join(" "));
+      if (has(agent.model_name)) fact("Model", agent.model_name);
+      fact("Steps", count(steps.length));
+      if (readable.length) fact("Started", new Date(edge(Math.min)).toISOString().slice(0, 16).replace("T", " ") + " UTC");
+      if (readable.length) fact("Elapsed", duration(edge(Math.max) - edge(Math.min)));
+      const total = isObject(document_.final_metrics) ? document_.final_metrics : {};
+      const recorded = usageText(total.total_prompt_tokens, total.total_cached_tokens, total.total_completion_tokens);
+      if (recorded) fact("Tokens", recorded);
+      else {
+        const measured = steps.map(step => step?.metrics)
+          .filter(m => isObject(m) && (numeric(m.prompt_tokens) || numeric(m.completion_tokens)));
+        const sum = name => measured.reduce((n, m) => numeric(m[name]) ? (n || 0) + m[name] : n, null);
+        if (measured.length) fact(`Tokens, added up from ${measured.length} step(s)`,
+          usageText(sum("prompt_tokens"), null, sum("completion_tokens")));
+      }
+      if (numeric(total.total_cost_usd)) fact("Cost", dollars(total.total_cost_usd));
+      facts.append(told);
+      moreFields(facts, document_, ["steps", "subagent_trajectories"], "Session fields");
+      facts.append(...tools);
+      wrap.append(facts);
       if (!steps.length) wrap.append(el("p", "This trajectory has no readable steps. The raw JSON shows what was saved."));
-      const jumps = { submission: [], edit: [] };
+      const missing = steps.length - readable.length;
+      if (missing) {
+        const note = el("p", readable.length ? `${missing} step(s) have no readable timestamp.` : "No readable timestamps were recorded.");
+        note.className = "trace-note"; wrap.append(note);
+      }
+      const jumps = { submission: [], edit: [] }, folds = [], marks = [];
       const { paired, loose } = pairResults(steps);
-      const list = el("ol"); list.className = "steps";
+      const list = el("ol"); list.className = "steps" + (readable.length ? "" : " untimed");
+      let last = null;
       steps.forEach((step, index) => {
-        const item = el("li"); item.className = "step"; item.tabIndex = -1;
-        list.append(item);
-        if (!isObject(step) || !(has(step.source) || has(step.message) || has(step.tool_calls) || has(step.observation))) {
-          item.append(el("h4", `${index + 1} · unrecognized step`), valueBlock(step));
+        const item = el("li"), top = el("div"); item.className = "step"; item.tabIndex = -1; top.className = "step-top";
+        list.append(item); item.append(top);
+        const mark = { index, item, kind: "step" }; marks.push(mark);
+        if (!known(step)) {
+          top.append(el("h4", `${index + 1} · unrecognized step`)); item.append(valueBlock(step));
           return;
         }
         const number = step.step_id ?? index + 1, role = typeof step.source === "string" ? step.source : "unknown role";
+        const metrics = isObject(step.metrics) ? step.metrics : {}, time = times[index];
         item.dataset.role = role;
-        item.append(el("h4", [number, role, step.model_name, step.timestamp, step.is_copied_context ? "copied context" : null]
-          .filter(has).join(" · ")));
-        if (has(step.reasoning_content))
-          item.append(disclosure("Reasoning", node => node.append(content(step.reasoning_content)), "more"));
-        if (has(step.message)) item.append(content(step.message));
+        top.append(el("h4", number + " · " + role));
+        if (readable.length) {
+          const when = span("when", time === null ? "no time" : elapsed(time - readable[0]));
+          when.title = has(step.timestamp) ? String(step.timestamp) : "No timestamp was recorded for this step.";
+          top.append(when);
+        }
+        const quiet = [step.is_copied_context ? "copied context" : null,
+          step.model_name === agent.model_name ? null : step.model_name,
+          time === null && has(step.timestamp) ? "timestamp not readable: " + oneLine(step.timestamp) : null,
+          time !== null && last !== null && time < last ? "earlier than the step before it" : null,
+          usageText(metrics.prompt_tokens, metrics.cached_tokens, metrics.completion_tokens, metrics.cost_usd)];
+        top.append(...quiet.filter(text => has(text) && text !== "").map(text => el("span", text)));
+        last = time ?? last;
+        const shown = ["prompt_tokens", "cached_tokens", "completion_tokens", "cost_usd"].filter(name => numeric(metrics[name]));
+        moreFields(top, { ...step, metrics: isObject(step.metrics) ? rest(metrics, shown) : step.metrics }, ["step_id",
+          "model_name", "reasoning_content", "message", "tool_calls", "observation", typeof step.source === "string" && "source",
+          step.is_copied_context === true && "is_copied_context", time !== null && "timestamp"]);
+        // The lines above round costs and leave out empty fields; this is the step as saved.
+        top.append(disclosure("Step JSON", node => node.append(valueBlock(step)), "more step-json"));
+        const foldable = node => { folds.push(node); item.append(node); };
+        if (has(step.reasoning_content) && step.reasoning_content !== "") {
+          foldable(disclosure([el("span", "Reasoning"), span("preview", oneLine(step.reasoning_content))],
+            node => node.append(content(step.reasoning_content, text => textBlock(text, prose))), "reasoning"));
+        }
+        if (has(step.message) && step.message !== "")
+          item.append(content(step.message, text => textBlock(text, prose, role === "agent" ? LONG_LINES : SHORT_LINES)));
         const calls = has(step.tool_calls) ? Array.isArray(step.tool_calls) ? step.tool_calls : [step.tool_calls] : [];
         for (const call of calls) {
-          const box = el("section"); box.className = "call";
-          item.append(box);
-          if (!isObject(call)) { box.append(el("h5", "Unrecognized tool call"), valueBlock(call)); continue; }
-          const results = paired.get(call) || [], kind = callKind(call);
-          const title = el("h5", "Tool: " + (call.function_name || "unnamed"));
-          if (has(call.tool_call_id)) { const id = el("span", " " + call.tool_call_id); id.className = "muted"; title.append(id); }
-          box.append(title);
-          if (isObject(call.arguments)) {
-            for (const [name, value] of Object.entries(call.arguments)) {
-              const label = el("p", name); label.className = "field"; box.append(label, valueBlock(value));
-            }
-          } else if (has(call.arguments)) box.append(valueBlock(call.arguments));
-          moreFields(box, call, ["tool_call_id", "function_name", "arguments"]);
-          for (const { result, index: from } of results) {
-            const label = el("p", "Result" + (from === index ? "" : ` (from step ${steps[from].step_id ?? from + 1})`));
-            label.className = "field"; box.append(label);
-            box.append(has(result.content) && result.content !== "" ? content(result.content) : el("p", "Empty result"));
-            moreFields(box, result, ["source_call_id", "content"]);
+          if (!isObject(call)) {
+            foldable(callRow("Unrecognized tool call", "", "", body => body.append(valueBlock(call)), { open: true }));
+            continue;
           }
-          if (!results.length) box.append(el("p", "No result was recorded for this call."));
-          if (kind) jumps[kind].push({ item, number, candidate: kind === "submission" ? submittedCandidate(resultText(results)) : null,
-            name: call.function_name });
+          const results = paired.get(call) || [], kind = callKind(call);
+          const failed = callFailure(call, results, { ...step, tool_calls: calls });
+          const candidate = kind === "submission" ? submittedCandidate(resultText(results)) : null;
+          foldable(callRow(String(call.function_name || "unnamed tool"), callHint(call, kind),
+            [failed, results.length ? candidate && "→ " + candidate : "no result recorded"].filter(has).join(" · "),
+            body => callBody(body, call, results, index, steps), { open: kind !== null, bad: !!failed }));
+          const record = candidate && candidateRecord(candidate);
+          if (record) item.append(record);
+          if (kind) jumps[kind].push({ item, number, candidate, name: call.function_name });
+          if (kind === "submission") { item.classList.add("submits"); mark.kind = kind; }
+          else if (mark.kind !== "submission" && (failed || kind)) mark.kind = failed ? "failed" : kind;
         }
         for (const result of loose.get(step) || []) {
-          const box = el("section"); box.className = "call"; item.append(box);
-          const known = isObject(result);
-          box.append(el("h5", known && has(result.source_call_id)
-            ? "Result for a call that is not in this trajectory: " + result.source_call_id : "Result with no tool call"));
-          box.append(content(known && has(result.content) ? result.content : result));
-          if (known && has(result.content)) moreFields(box, result, ["source_call_id", "content"]);
+          const recognized = isObject(result) && has(result.content);
+          const text = recognized ? result.content : result;
+          foldable(callRow(isObject(result) && has(result.source_call_id)
+            ? "Result for a call that is not in this trajectory: " + result.source_call_id : "Result with no tool call",
+          oneLine(text), "", body => {
+            body.append(text === "" ? el("code", "Empty result") : content(text));
+            if (recognized) moreFields(body, result, ["source_call_id", "content"], "More result fields");
+          }));
         }
         const observed = step.observation;
-        if (has(observed) && !(isObject(observed) && Array.isArray(observed.results))) item.append(el("h5", "Observation"), valueBlock(observed));
-        moreFields(item, step, ["step_id", "source", "model_name", "timestamp", "is_copied_context", "reasoning_content",
-          "message", "tool_calls", "observation"]);
+        if (has(observed) && !(isObject(observed) && Array.isArray(observed.results)))
+          foldable(callRow("Observation", oneLine(observed), "", body => body.append(valueBlock(observed))));
+        else if (isObject(observed)) moreFields(item, observed, ["results"], "More observation fields");
       });
-      const go = jump => { jump.item.scrollIntoView({ block: "start" }); jump.item.focus({ preventScroll: true }); };
       const nav = el("nav"); nav.className = "jumps";
-      for (const [kind, title] of [["submission", "Submissions"], ["edit", "Edits"]]) {
-        if (!jumps[kind].length) continue;
-        const row = el("div"); row.append(el("span", title + ": "));
-        for (const jump of jumps[kind]) {
-          const button = el("button", "step " + jump.number + (kind === "submission" ? " → " + (jump.candidate || "not recorded") : ""));
-          button.title = jump.name || ""; button.onclick = () => go(jump); row.append(button);
+      nav.setAttribute("aria-label", "Submissions and edits in this session");
+      let current = null;
+      const barEnd = () => (parseFloat(getComputedStyle(nav).top) || 0) + nav.offsetHeight;
+      const choose = item => {
+        current?.removeAttribute("aria-current"); current = item; item.setAttribute("aria-current", "true");
+        for (const jump of [...jumps.submission, ...jumps.edit]) {
+          if (jump.item !== item) { jump.button.removeAttribute("aria-current"); continue; }
+          jump.button.setAttribute("aria-current", "true");
+          const row = jump.button.parentElement;
+          row.scrollLeft = jump.button.offsetLeft - (row.clientWidth - jump.button.offsetWidth) / 2;
         }
-        nav.append(row);
+      };
+      const visit = (item, focus = true) => {
+        choose(item);
+        item.style.scrollMarginTop = barEnd() + 12 + "px";
+        item.scrollIntoView({ block: "start" });
+        if (focus) item.focus({ preventScroll: true });
+      };
+      // The neighbor of the last visited step while that is on screen, else of the place the reader scrolled to.
+      const move = (group, by) => {
+        const at = group.findIndex(jump => jump.item === current), line = barEnd() + 14;
+        const box = current?.getBoundingClientRect();
+        const seen = at >= 0 && box.bottom > line && box.top < innerHeight;
+        const next = seen ? group[at + by] : by > 0 ? group.find(jump => jump.item.getBoundingClientRect().top > line)
+          : group.findLast(jump => jump.item.getBoundingClientRect().top < line - 4);
+        if (next) visit(next.item, false);
+      };
+      for (const [kind, heading] of [["submission", "Submissions"], ["edit", "Edits"]]) {
+        const group = jumps[kind];
+        if (!group.length) continue;
+        const row = el("div"), label = el("span", heading + " "), chips = el("div");
+        row.className = "jump-group" + (nav.childNodes.length ? "" : " first"); chips.className = "chips";
+        label.append(el("b", group.length)); row.append(label);
+        if (group.length > 1) for (const [by, sign, word] of [[-1, "↑", "Previous "], [1, "↓", "Next "]]) {
+          const button = el("button", sign); button.className = "quiet"; button.title = button.ariaLabel = word + kind;
+          button.onclick = () => move(group, by); row.append(button);
+        }
+        for (const jump of group) {
+          const made = kind === "submission" ? " → " + (jump.candidate || "not recorded") : "";
+          const button = jump.button = el("button", "step " + jump.number + made);
+          button.className = "quiet"; button.title = jump.name || "";
+          button.onclick = () => visit(jump.item); chips.append(button);
+        }
+        row.append(chips); nav.append(row);
+      }
+      if (folds.length > 2 || nav.childNodes.length) {
+        const button = el("button"); button.className = "quiet fold-all";
+        const label = open => {
+          button.textContent = open ? "Collapse all" : "Expand all";
+          button.onclick = () => {
+            const line = barEnd(), at = marks.find(mark => mark.item.getBoundingClientRect().bottom > line)?.item;
+            const top = at?.getBoundingClientRect().top;
+            folds.forEach(node => node.show(!open)); label(!open);
+            if (top < line) scrollBy(0, at.getBoundingClientRect().top - Math.min(top, line));
+          };
+        };
+        label(false); nav.append(button);
+      }
+      if (steps.length > 7) wrap.append(overviewStrip(marks, times, visit));
+      if (nav.childNodes.length && title) {
+        const up = el("button", "↑ " + title.name); up.className = "quiet to-top"; up.title = "Back to the top of this session";
+        up.onclick = title.go; nav.prepend(up);
       }
       if (nav.childNodes.length) wrap.append(nav);
       wrap.append(list);
-      const nested = Array.isArray(document_.subagent_trajectories) ? document_.subagent_trajectories.filter(isObject) : [];
-      nested.forEach((sub, index) => wrap.append(disclosure(
-        "Subagent · " + (sub.trajectory_id || sub.session_id || index + 1), node => node.append(transcript(sub)))));
+      const nested = has(document_.subagent_trajectories) ? [document_.subagent_trajectories].flat() : [];
+      nested.forEach((sub, index) => wrap.append(!isObject(sub) ? argument("Unrecognized subagent", sub) : disclosure(
+        [traceTitle("Subagent · " + (sub.trajectory_id || sub.session_id || index + 1))],
+        node => node.append(transcript(sub)), "trace")));
       const target = focus && jumps.submission.find(jump => jump.candidate === focus);
-      if (target) setTimeout(() => go(target));
+      if (target) setTimeout(() => choose(target.item));  // marked, not scrolled to: the session opens at its start
       return wrap;
     }
+    // "Name · fact · fact": the name leads and the facts are quiet. The text is unchanged.
+    function traceTitle(title) {
+      const [name, ...facts] = title.split(" · "), node = span("trace-title");
+      node.append(el("strong", name));
+      for (const fact of facts) node.append(" · ", /^(failed|invalid|verdict invalid)$/.test(fact) ? span("bad", fact)
+        : fact === "verdict valid" ? span("good", fact) : fact);
+      return node;
+    }
     function trace(metadata, title, focus) {
-      const node = disclosure(title, async () => {
+      const usage = isObject(metadata.usage) ? metadata.usage : {};
+      const known = [metadata.agent?.model_name,
+        usageText(usage.prompt_tokens, usage.cached_tokens, usage.completion_tokens, usage.cost_usd)].filter(x => has(x) && x !== "");
+      const node = disclosure([traceTitle(title), ...known.length ? [span("trace-usage", known.join(" · "))] : []], async () => {
         const status = el("p", "Loading…"); node.append(status);
         let text;
         try { text = await traceText(metadata); }
@@ -532,25 +1561,45 @@
           node.append(el("p", "The trajectory's text is not available here. This is its record:"), json(metadata)); return;
         }
         let parsed;
-        try { parsed = JSON.parse(text); } catch {}
-        const view = el("div"), toggle = el("button");
-        const show = raw => {
-          view.replaceChildren(raw ? el("pre", text) : transcript(parsed, focus));
-          toggle.textContent = raw ? "Show transcript" : "Show raw JSON";
-          toggle.onclick = () => show(!raw);
-        };
+        try { parsed = parseTrace(text); findMedia(parsed, metadata.sha256); } catch {}
+        const view = el("div"), toggle = el("button"); toggle.className = "quiet";
+        const top = { name: title.split(" · ")[0], go: () => {
+          node.scrollIntoView({ block: "start" }); node.firstChild.focus({ preventScroll: true });
+        } };
         const record = disclosure("Evidence record", details => details.append(json(metadata)), "more");
-        if (isObject(parsed)) node.append(toggle);
-        else node.append(el("p", "This file is not a trajectory the viewer can lay out, so it is shown as saved."));
-        node.append(record, view);
+        const show = raw => {
+          const tools = isObject(parsed) ? [record, toggle] : [record];
+          if (raw) {
+            const facts = el("div"); facts.className = "trace-facts"; facts.append(...tools);
+            view.replaceChildren(facts, el("pre", text));
+          } else view.replaceChildren(transcript(parsed, focus, tools, top));
+          toggle.textContent = raw ? "Show transcript" : "Show raw JSON";
+          toggle.onclick = () => { show(!raw); toggle.focus(); };
+        };
+        if (!isObject(parsed)) node.append(el("p", "This file is not a trajectory the viewer can lay out, so it is shown as saved."));
+        node.append(view);
         show(!isObject(parsed));
       }, "trace");
       node.dataset.sha256 = metadata.sha256 || "";
       return node;
     }
     const sessionsOf = s => s.researcher_sessions || [];
+    const findCandidate = id => shown?.candidates.find(c => c.id === id);
+    // Where a submitted candidate stands now, which can be later than what the agent was told.
+    function candidateRecord(id) {
+      const c = findCandidate(id);
+      if (!c) return null;
+      const e = currentEvidence(shown, c), { primary } = metricChoices(shown), value = measurement(primary, e);
+      const open = el("button", "Open " + id); open.onclick = () => openCandidate(shown, c);
+      return build("div", "record", build("span", "muted", "Current record"), stateTag(standing(e)),
+        selectedId(shown) === id && chosenTag(), numeric(value) && build("span", "", primary.name + " ", numberText(value)), open);
+    }
     function sessionTitle(session) {
-      const submitted = session.submissions?.map(item => item.candidate_id || "an unnamed candidate");
+      const submitted = session.submissions?.map(item => {
+        const c = findCandidate(item.candidate_id), state = c && standing(currentEvidence(shown, c));
+        return (item.candidate_id || "an unnamed candidate") +
+          (state && state.key !== "valid" ? ` (${state.word.toLowerCase()})` : "");
+      });
       return [session.number === null ? "Researcher session with no start record" : "Researcher session " + session.number,
         session.status, session.parent_id ? "started from " + session.parent_id : null,
         submitted ? submitted.length ? "submitted " + submitted.join(", ") : "submitted nothing" : "submissions not recorded",
@@ -558,13 +1607,19 @@
     }
     function sessionTrace(session, focus) {
       if (session.trajectory) return trace(session.trajectory, sessionTitle(session), focus);
-      return el("p", sessionTitle(session) + " · no trajectory was saved");
+      const row = el("p"); row.className = "trace missing";
+      row.append(traceTitle(sessionTitle(session) + " · no trajectory was saved"));
+      return row;
     }
     function researcherOverview(s, target) {
       const sessions = sessionsOf(s);
       if (!sessions.length) return;
       const section = el("section"); section.id = "researcher-sessions";
-      section.append(el("h2", "Researcher sessions"), ...sessions.map(session => sessionTrace(session)));
+      section.append(build("h2", "", "Researcher sessions ", build("span", "count", String(sessions.length))));
+      const rows = sessions.map(session => sessionTrace(session));
+      section.append(...rows.slice(0, 8));
+      if (rows.length > 8) section.append(build("details", "raw",
+        el("summary", `Show ${plural(rows.length - 8, "more session")}`), ...rows.slice(8)));
       target.append(section);
     }
     function agentTraces(s, c, index) {
@@ -576,7 +1631,9 @@
         const setup = c.evidence.length > 1 ? " · setup " + e.contract.slice(0, 8) : "";
         if (e.validator_trajectory) reviews.push(trace(e.validator_trajectory, "Review · verdict " + (e.validity || "none") + setup));
         for (const cell of e.cells) for (const a of cell.trial_starts) {
-          const where = `${cell.task} · ${cell.condition} · repeat ${cell.repeat} · attempt ${a.number} · ${a.status}${setup}`;
+          const scores = Object.entries(a.result?.metrics || {}).slice(0, 3)
+            .map(([name, value]) => ` · ${name} ${numberText(value).textContent}`).join("");
+          const where = `${cell.task} · ${cell.condition} · repeat ${cell.repeat} · attempt ${a.number} · ${a.status}${scores}${setup}`;
           const seen = new Set();
           for (const nested of a.solver_sessions || []) {
             if (!nested.trajectory || seen.has(nested.trajectory.sha256)) continue;
@@ -587,7 +1644,7 @@
         }
       }
       if (!sessions.length && !reviews.length && !evaluations.length) return null;
-      section.append(el("h2", "Agent sessions"));
+      section.setAttribute("aria-label", "Agent sessions");
       if (sessions.length) {
         section.append(el("h3", "Researcher"));
         if (mine.length) section.append(...mine.map(session => sessionTrace(session, c.id)));
@@ -595,221 +1652,374 @@
           : "No session is recorded as submitting this candidate. All sessions are listed in the overview."));
       }
       if (reviews.length) section.append(el("h3", "Reviewer"), ...reviews);
-      if (evaluations.length) section.append(el("h3", `Evaluations (${evaluations.length})`), ...evaluations);
+      if (evaluations.length) section.append(
+        build("h3", "", "Evaluations ", build("span", "count", String(evaluations.length))), ...evaluations);
       return section;
     }
-    let data;
-    function showCandidate(s, c) {
-      const completionLabel = s.role === "research" ? "Measurement completed" : "Task completed";
-      const d = document.querySelector("#detail");
-      d.replaceChildren(
-        el("h2", c.id + " · " + c.status + (c.imported ? " · imported" : "")),
-        el(
-          "p",
-          "Source " +
-            (c.source_hash || "unavailable") +
-            " · parent " +
-            (c.parent_id || "seed"),
-        ),
-      );
-      if (c.proposal) d.append(json(c.proposal));
-      const traces = agentTraces(s, c, s.candidates.indexOf(c));
-      if (traces) d.append(traces);
-      const chooser = el("select");
+    // A unified diff, one block per file. The saved text is kept whole; only its lines are marked.
+    function diffFiles(patch) {
+      const lines = [];
+      patch.split("\n").forEach((line, i, all) => {
+        // A file with no final newline runs into the next file's header, which still names itself twice.
+        const at = line.lastIndexOf("--- parent/"),
+          header = at >= 0 && all[i + 1] === "+++ candidate/" + line.slice(at + 11);
+        if (header && at) lines.push({ text: line.slice(0, at) });
+        lines.push({ text: header ? line.slice(at) : line, end: i < all.length - 1 ? "\n" : "", header });
+      });
+      const files = [];
+      let oldLine = 0, newLine = 0, oldLeft = 0, newLeft = 0;
+      lines.forEach((line, i) => {
+        if (!line.text && !line.end) return;
+        if (line.header || !files.length)
+          files.push({ name: line.header ? line.text.slice(11) : "Changes", added: 0, removed: 0, lines: [] });
+        const file = files.at(-1), hunk = line.text.match(/^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
+        const lastOfFile = !lines[i + 1]?.text && !lines[i + 1]?.end || lines[i + 1].header;
+        if (hunk && !oldLeft && !newLeft) {
+          line.kind = "hunk"; [oldLine, newLine] = [+hunk[1], +hunk[3]];
+          [oldLeft, newLeft] = [+(hunk[2] ?? 1), +(hunk[4] ?? 1)];
+        } else if (line.header || (lines[i - 1]?.header && line.text.startsWith("+++ "))) {
+          line.kind = "path"; oldLeft = newLeft = 0;
+        } else if (line.text[0] === "-") {
+          file.removed++; oldLeft--; line.number = oldLine++; line.kind = "removed";
+          if (lastOfFile && oldLeft === 0 && newLeft === 1) {
+            file.added++; line.kind = "joined"; file.joined = true;
+          }
+        } else if (line.text[0] === "+") {
+          file.added++; newLeft--; line.number = newLine++; line.kind = "added";
+        } else { oldLeft--; newLeft--; oldLine++; line.number = newLine++; }
+        file.lines.push(line);
+      });
+      return files;
+    }
+    function diffView(patch) {
+      const files = diffFiles(patch), total = files.reduce((n, file) => n + file.lines.length, 0);
+      const sum = name => files.reduce((n, file) => n + file[name], 0);
+      const counts = file => [build("span", "added", "+" + file.added), build("span", "removed", "−" + file.removed)];
+      const changed = `${plural(sum("added"), "line")} added, ${sum("removed")} removed`;
+      return [build("p", "muted", `${plural(files.length, "file")} changed: ${changed}`),
+        ...files.map(file => {
+          const pre = build("pre", "diff");
+          const fill = () => pre.childNodes.length || pre.append(...file.lines.map(line => {
+            const row = build("span", line.kind, line.text + (line.end || ""));
+            if (line.number) row.dataset.line = line.number;
+            return row;
+          }));
+          const node = build("details", "diff-file",
+            build("summary", "", el("span", file.name), ...counts(file)), pre,
+            file.joined && build("p", "note", "A version of this file has no final newline, " +
+              "so the last old and new lines share one row in the saved diff."));
+          node.open = total <= 1500; if (node.open) fill();
+          node.ontoggle = fill; return node;
+        })];
+    }
+    function changesPanel(c) {
+      const chooser = el("select"); chooser.id = "compare-base";
       c.comparisons.forEach((x, i) => {
         const o = el("option", x.base_id + (x.is_parent ? " (parent)" : ""));
-        o.value = i;
-        o.selected = x.is_default;
-        chooser.append(o);
+        o.value = i; chooser.append(o);
       });
-      const patch = el("pre");
+      // What a proposal changed is its difference from its parent.
+      const base = c.comparisons.find(x => x.is_parent) || c.comparisons.find(x => x.is_default);
+      if (base) chooser.value = c.comparisons.indexOf(base);
+      const view = el("div");
       const change = () => {
         const diff = c.comparisons[chooser.value]?.diff_patch;
-        patch.textContent =
-          diff === undefined || diff === null
-            ? "Verified comparison unavailable"
-            : diff === ""
-              ? c.file_count === 0
-                ? "No files: this candidate is empty, and so is the version it is compared with."
-                : "No differences: the two versions have the same files."
-              : diff;
+        view.replaceChildren(...(diff === undefined || diff === null ? [el("p", "Verified comparison unavailable")]
+          : diff !== "" ? diffView(diff) : [el("p", c.file_count === 0
+            ? "No files: this candidate is empty, and so is the version it is compared with."
+            : "No differences: the two versions have the same files.")]));
       };
       chooser.onchange = change;
       change();
-      d.append(el("h2", "Compare candidate"));
-      if (c.file_count === 0) d.append(el("p", "This candidate has no files."));
-      d.append(chooser, patch);
-      for (const e of c.evidence) {
-        d.append(
-          el("h2", "Evaluation · " + e.evaluation),
-          el(
-            "p",
-            "Validity: " + e.validity + " · repeats: " + (e.total_repeats || 0),
-          ),
-          json(e.validity_record),
-        );
-        d.append(table(["Metric", "Value"], Object.entries(e.metrics || {})));
-        d.append(el("p", "Metrics used by objective: " + (e.objective_metrics || []).join(", ")));
-        for (const failure of e.constraint_failures || []) d.append(el("p", "Limit failed: " + failure));
-        d.append(
-          el(
-            "p",
-            "Score: " + JSON.stringify(e.score) + " · selection key: " +
-              JSON.stringify(e.objective) +
-              " · feasible: " +
-              e.feasible +
-              " · " + completionLabel.toLowerCase() + ": " +
-              e.task_completed,
-          ),
-        );
-        d.append(
-          table(
-            [
-              "Task",
-              "Condition",
-              "Repeat",
-              "Status",
-              "Metrics",
-              completionLabel,
-              "Starts",
-            ],
-            e.cells.map((cell) => [
-              cell.task,
-              cell.condition,
-              cell.repeat,
-              cell.status,
-              metricList(cell.result?.metrics),
-              cell.result?.completed,
-              cell.trial_starts.length,
-            ]),
-          ),
-        );
-        for (const cell of e.cells) {
-          for (const a of cell.trial_starts) {
-            for (const artifact of a.artifact_images || []) {
-              const figure = el("figure"), image = el("img");
-              figure.className = "artifact-preview";
-              image.alt = artifact.path;
-              // SVG stays an isolated image document: never inline it into this DOM.
-              image.src = artifact.data_url;
-              figure.append(image, el("figcaption", cell.key + " · " + artifact.path));
-              d.append(figure);
-            }
-            const graded = a.result?.metadata;
-            if (graded?.grader_image) {
-              let line = "Graded by the task's own grader · image " + String(graded.grader_image).slice(0, 19) +
-                " · " + graded.grader_cpus + " CPUs";
-              if (graded.task_cpus && graded.grader_cpus < graded.task_cpus)
-                line += ", fewer than the " + graded.task_cpus + " the task asks for";
-              d.append(el("p", line));
-            }
-            if (a.sealed_recorded)
-              d.append(el("p", "A sealed score was recorded privately and is not shown here. " +
-                "`ari sealed <run directory>` prints it."));
-            const details = el("details");
-            const { artifact_images, sealed_recorded, ...attempt } = a;
-            details.append(
-              el(
-                "summary",
-                cell.key + " · attempt " + a.number + " · " + a.status,
-              ),
-              json(attempt),
-            );
-            d.append(details);
-          }
-        }
+      const head = build("div", "section-head", el("h2", "Compare candidate"), build("label", "", "With", chooser));
+      return build("div", "", head, c.file_count === 0 && el("p", "This candidate has no files."), view);
+    }
+    function proposalView(c) {
+      const wrap = build("div", "", el("h3", "Proposal"));
+      if (!c.proposal) { wrap.append(build("p", "muted", "No proposal was recorded.")); return wrap; }
+      const { hypothesis, mechanism, ...others } = c.proposal;
+      const field = (name, value, lead) => {
+        if (value === undefined || value === null) return;
+        if (!lead) wrap.append(el("h3", name));
+        wrap.append(typeof value === "string" ? build("p", "prose" + (lead ? " lead" : ""), value) : json(value));
+      };
+      field("Hypothesis", hypothesis, true); field("Mechanism", mechanism);
+      for (const [name, value] of Object.entries(others)) field(sentence(name), value);
+      wrap.append(rawJson("Proposal as JSON", c.proposal));
+      return wrap;
+    }
+    function reasonList(items, limit = 4) {
+      const line = item => build("li", "", typeof item === "string" ? item : JSON.stringify(item));
+      const list = build("ul", "", ...items.slice(0, limit).map(line));
+      return items.length <= limit ? [list]
+        : [list, build("details", "raw", el("summary", `Show ${items.length - limit} more`),
+          build("ul", "", ...items.slice(limit).map(line)))];
+    }
+    // Why this candidate stands where it does: the verdict, its reasons, any limit it broke, and selection.
+    function verdictView(s, c, e) {
+      const wrap = build("div", "", el("h3", "Verdict"));
+      const block = (...parts) => wrap.append(build("div", "verdict", ...parts));
+      const record = e.validity_record || {}, reasons = Array.isArray(record.reasons) ? record.reasons : [];
+      const results = { pass: "Passed", fail: "Failed" };
+      const checks = (Array.isArray(record.checks) ? record.checks : []).map(x => x?.criterion
+        ? `${results[x.status] || words(x.status)}: ${words(x.criterion)}${x.reason ? ". " + x.reason : ""}` : x);
+      block(stateTag(standing({ validity: e.validity })),
+        record.decided_by && build("span", "muted", " · decided by " + words(record.decided_by)),
+        ...(reasons.length ? reasonList(reasons) : [build("p", "muted", "No reasons were recorded.")]),
+        ...(checks.length ? reasonList(checks, 8) : []));
+      const failures = e.constraint_failures || [];
+      if (failures.length || e.feasible === false)
+        block(stateTag({ key: "limit", mark: "!", word: "Limit failed" }),
+          failures.length > 1 && build("span", "muted", ` · ${failures.length} times`), ...reasonList(failures, 3));
+      if (e.evaluation !== "completed")
+        block(stateTag({ key: "unreviewed", mark: "○", word: "Evaluation " + words(e.evaluation || "not recorded") }));
+      if (e.contract === s.contract_hash) {
+        const chosen = selectedId(s);
+        const best = s.candidates.find(x => x.id === chosen), next = best === c && runnerUp(s, c);
+        if (best === c) block(chosenTag(), next && build("span", "muted", " · next best is " + next.id),
+          next && comparisonText(s, c, next));
+        else block(stateTag({ key: "unreviewed", mark: "–", word: "Not selected" }),
+          chosen ? build("span", "muted", ` · ${chosen} is selected`) : null,
+          best && e.feasible !== false && comparisonText(s, c, best));
       }
+      wrap.append(rawJson("Verdict as JSON", e.validity_record));
+      return wrap;
+    }
+    function metricsView(s, c, e) {
+      const start = startingVersion(s), parent = s.candidates.find(x => x.id === c.parent_id);
+      const before = [["starting version", start], ["parent", parent === start ? null : parent]]
+        .map(([name, x]) => [name, x && x !== c && x.evidence.find(y => y.contract === e.contract)])
+        .filter(([, record]) => record && measured(record));
+      const { choices } = metricChoices(s), names = Object.keys(e.metrics || {}), used = e.objective_metrics || [];
+      const known = name => choices.find(m => m.name === name),
+        rank = name => used.includes(name) ? 0 : limits(known(name)) ? 1 : 2;
+      names.sort((a, b) => rank(a) - rank(b));
+      const wrap = build("div", "", el("h3", "Metrics"));
+      const grid = shown => {
+        const heads = ["Metric", "Value", ...before.map(([name]) => "Change from " + name), "Preference", "Limits"];
+        const node = table(heads, shown.map(name => {
+          const value = e.metrics[name];
+          const over = e.constraint_failures?.some(text => text.startsWith(name + "="));
+          return [build("span", "name", ...breakable(name)),
+            build("span", "", numberText(value), over && build("span", "sub limit", "! limit failed")),
+            ...before.map(([, record]) => {
+              const from = record.metrics?.[name];
+              return numeric(value) && numeric(from)
+                ? build("span", "num", changeText(value, from), build("span", "sub", "from ", numberText(from)))
+                : "—";
+            }), preference(known(name)?.direction), limits(known(name))];
+        }));
+        node.classList.add("metric-table"); return node;
+      };
+      // A dozen metrics are read at once; past that, those that decide the result stay in view.
+      const count = names.length > 12 ? 8 : names.length;
+      wrap.append(names.length ? grid(names.slice(0, count)) : build("p", "muted", "No metrics were recorded."));
+      if (names.length > count) wrap.append(build("details", "raw",
+        el("summary", `Show ${names.length - count} more metrics`), grid(names.slice(count))));
+      const { cells, validator_trajectory, ...record } = e;
+      wrap.append(facts([["Score", numberText(e.score)],
+        ["Selection key", e.objective == null ? "none" : build("span", "num", JSON.stringify(e.objective))],
+        ["Metrics used by objective", used.join(", ") || "none recorded"],
+        ["Feasible", yesNo(e.feasible)], [completionLabel(s), yesNo(e.task_completed)],
+        ["Repeats", e.total_repeats || 0]]),
+        rawJson("Evaluation record as JSON", record));
+      return wrap;
+    }
+    const yesNo = value => value === true ? "yes" : value === false ? "no" : value == null ? "not recorded" : String(value);
+    const completionLabel = s => s.role === "research" ? "Measurement completed" : "Task completed";
+    function imagesView(e) {
+      const figures = [];
+      for (const cell of e.cells) for (const a of cell.trial_starts) for (const artifact of a.artifact_images || []) {
+        const figure = build("figure", "artifact-preview"), image = el("img"), zoom = build("button", "", image);
+        image.alt = artifact.path;
+        // SVG stays an isolated image document: never inline it into this DOM.
+        image.src = artifact.data_url;
+        zoom.title = "Enlarge or shrink"; zoom.setAttribute("aria-pressed", "false");
+        zoom.onclick = () => zoom.setAttribute("aria-pressed", figure.classList.toggle("wide"));
+        figure.append(zoom, el("figcaption", cell.key + " · " + artifact.path));
+        figures.push(figure);
+      }
+      if (!figures.length) return null;
+      return build("div", "", build("h3", "", "Output images ", build("span", "count", String(figures.length))),
+        build("div", "gallery", ...figures.slice(0, 6)),
+        figures.length > 6 && build("details", "raw", el("summary", `Show ${plural(figures.length - 6, "more image")}`),
+          build("div", "gallery", ...figures.slice(6))));
+    }
+    function casesView(s, e, openTrace) {
+      if (!e.cells.length) return build("p", "muted",
+        "No evaluations were recorded: evaluation " + words(e.evaluation || "not recorded") + ".");
+      const names = [...new Set(e.cells.flatMap(cell => Object.keys(cell.result?.metrics || {})))],
+        wide = names.length <= 5;
+      const conditions = new Set(e.cells.map(cell => cell.condition)), several = conditions.size > 1;
+      const traceOf = cell => cell.trial_starts.map(a => a.solver_sessions?.find(x => x.trajectory)?.trajectory || a.trajectory)
+        .findLast(Boolean);
+      const traced = e.cells.some(traceOf);
+      const outside = (name, value) => {
+        const metric = s.metrics?.find(m => m.name === name);
+        return numeric(value) && metric && metric.bounds_scope !== "mean" &&
+          (metric.minimum != null && value < metric.minimum || metric.maximum != null && value > metric.maximum);
+      };
+      const heads = ["Task", several && "Condition", "Repeat", ...(wide ? names : ["Metrics"]), "Status",
+        completionLabel(s), "Attempts", traced && "Trace"].filter(Boolean);
+      const wrap = build("div", "", table(heads, e.cells.map(cell => {
+        const [key, mark] = { completed: ["", "✓"], failed: ["invalid", "✕"] }[cell.status] || ["unreviewed", "○"];
+        const problem = cell.status !== "completed" && cell.trial_starts.at(-1)?.error, metrics = cell.result?.metrics;
+        const sha = traceOf(cell)?.sha256, view = sha && build("button", "linkish", "View trace");
+        if (view) { view.onclick = () => openTrace(sha); view.ariaLabel = "View trace of " + cell.key; }
+        return [cell.task, ...(several ? [cell.condition] : []), cell.repeat,
+          ...(wide ? names.map(name => build("span", "", numberText(metrics?.[name]),
+            outside(name, metrics?.[name]) && build("span", "sub limit", "! outside the limit"))) : [metricList(metrics)]),
+          build("span", "", stateTag({ key, mark, word: words(cell.status) }),
+            typeof problem === "string" && build("span", "sub clamp", problem)),
+          cell.result ? yesNo(cell.result.completed) : null, cell.trial_starts.length, ...(traced ? [view || null] : [])];
+      })));
+      if (!several) wrap.append(build("p", "note", `Condition: ${[...conditions][0]} for every evaluation.`));
+      const notes = new Map(), attempts = build("div", "attempts");
+      for (const cell of e.cells) for (const a of cell.trial_starts) {
+        const graded = a.result?.metadata, name = cell.key + " · attempt " + a.number;
+        const note = text => notes.set(text, [...(notes.get(text) || []), name]);
+        if (graded?.grader_image) note("Graded by the task's own grader · image " +
+          String(graded.grader_image).slice(0, 19) + " · " + graded.grader_cpus + " CPUs" + (graded.task_cpus && graded.grader_cpus < graded.task_cpus
+            ? ", fewer than the " + graded.task_cpus + " the task asks for" : ""));
+        if (a.sealed_recorded) note("A sealed score was recorded privately and is not shown here. " +
+          "`ari sealed <run directory>` prints it.");
+        const { artifact_images, sealed_recorded, ...attempt } = a;
+        const row = rawJson(name + " · " + words(a.status), attempt); row.className = "";
+        attempts.append(row);
+      }
+      const total = attempts.childNodes.length;
+      for (const [text, where] of notes) wrap.append(build("p", "muted",
+        text + (where.length === total ? "" : " (" + where.join("; ") + ")")));
+      if (total) wrap.append(build("h3", "", "Attempts ", build("span", "count", String(total))), attempts);
+      return wrap;
+    }
+    let data, shown, detailTab = "result";
+    function showCandidate(s, c) {
+      const d = document.querySelector("#detail"), index = s.candidates.indexOf(c), current = currentEvidence(s, c);
+      const step = (text, to) => {
+        const button = el("button", text); button.disabled = !to;
+        button.onclick = () => {
+          showCandidate(s, to);
+          const again = [...d.querySelectorAll(".detail-head nav button")].find(x => x.textContent === text);
+          (again.disabled ? d.querySelector("[role=tab][aria-selected=true]") : again).focus({ preventScroll: true });
+        };
+        return button;
+      };
+      const all = build("button", "quiet", "All candidates");
+      all.onclick = () => {
+        document.querySelector("#candidate-list").scrollIntoView({ block: "start" });
+        document.querySelector("#candidate-list tr[aria-current] button")?.focus();
+      };
+      const parent = s.candidates.find(x => x.id === c.parent_id),
+        up = build("button", "linkish", c.parent_id || "seed");
+      up.setAttribute("aria-label", "Open parent " + c.parent_id); up.onclick = () => openCandidate(s, parent);
+      const nav = build("nav", "", all, step("Previous", s.candidates[index - 1]),
+        step("Next", s.candidates[index + 1]));
+      nav.setAttribute("aria-label", "Candidates");
+      const state = standing(current), panels = [];
+      const openTrace = sha => {
+        const node = [...d.querySelectorAll("#agent-traces .trace")].find(x => x.dataset.sha256 === sha);
+        if (!node) return;
+        detailTab = "sessions"; choose(detailTab); node.open = true;
+        node.scrollIntoView({ block: "start" }); node.firstChild.focus({ preventScroll: true });
+      };
+      // A candidate can hold evidence from several setups. The current one comes first and each is named.
+      const records = [...c.evidence].sort((a, b) => (b === current) - (a === current));
+      const setup = e => records.length > 1 &&
+        el("h2", (e === current ? "Current setup " : "Another setup ") + e.contract.slice(0, 8));
+      panels.push(["result", "Result", null, build("div", "",
+        build("div", "why", proposalView(c), records.length ? verdictView(s, c, records[0])
+          : build("div", "", el("h3", "Verdict"), stateTag(state),
+            build("p", "muted", "No review or evaluation is recorded for this candidate."))),
+        ...records.flatMap((e, i) => [setup(e), i > 0 && verdictView(s, c, e), metricsView(s, c, e), imagesView(e)]))]);
+      panels.push(["changes", "Changes", null, changesPanel(c)]);
+      panels.push(["cases", "Evaluations", records.reduce((n, e) => n + e.cells.length, 0), build("div", "",
+        !records.length && build("p", "muted", "No evaluations were recorded."),
+        ...records.flatMap(e => [setup(e), casesView(s, e, openTrace)]))]);
+      const traces = agentTraces(s, c, index);
+      if (traces) panels.push(["sessions", "Agent sessions", null, traces]);
+      const tabs = build("div", "tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", c.id);
+      const open = panels.some(([key]) => key === detailTab) ? detailTab : "result";
+      const choose = (key, focus) => panels.forEach(([name], i) => {
+        const tab = tabs.children[i], on = name === key;
+        tab.setAttribute("aria-selected", on); tab.tabIndex = on ? 0 : -1; panelNodes[i].hidden = !on;
+        if (on && focus) tab.focus();
+      });
+      const panelNodes = panels.map(([key, title, count, body], i) => {
+        const tab = build("button", "", title, count !== null && build("span", "count", " " + count)),
+          panel = build("section", "", body);
+        tab.setAttribute("role", "tab"); tab.id = "tab-" + key; tab.setAttribute("aria-controls", "panel-" + key);
+        tab.onclick = () => { detailTab = key; choose(key); };
+        tab.onkeydown = event => {
+          const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: panels.length - 1 }[event.key];
+          if (to === undefined) return;
+          event.preventDefault(); detailTab = panels[(to + panels.length) % panels.length][0];
+          choose(detailTab, true);
+        };
+        tabs.append(tab);
+        panel.setAttribute("role", "tabpanel"); panel.id = "panel-" + key;
+        panel.setAttribute("aria-labelledby", tab.id);
+        return panel;
+      });
+      d.replaceChildren(
+        build("div", "detail-head", el("h2", c.id), stateTag(state), selectedId(s) === c.id && chosenTag(), nav),
+        facts([["Version", index + 1], ["Parent", parent ? up : c.parent_id || "seed"],
+          (c.imported || c.status !== current?.validity) && ["Status", words(c.status) + (c.imported ? ", imported" : "")],
+          ["Source", build("span", "source", c.source_hash || "unavailable")]]),
+        tabs, ...panelNodes);
+      choose(open); markOpen(c);
+    }
+    function definitions(s) {
+      const policy = s.objective_policy, main = policy.score?.metric;
+      const order = [main ? `Score: ${main}` : "Score: calculated by the task",
+        preference(policy.direction)?.toLowerCase()].filter(Boolean).join(", ");
+      const ties = (policy.tie_breakers || [])
+        .map(m => m.name + (m.direction ? ` (${preference(m.direction)?.toLowerCase() || m.direction})` : ""));
+      return build("details", "", el("summary", "Objective and metric definitions"),
+        el("p", order + "." + (ties.length ? " Ties are broken by " + ties.join(", then ") + "." : "") +
+          ((s.metrics || []).some(limits) ? " A candidate must meet every limit to be selected." : "")),
+        table(["Measurement", "Preference", "Minimum", "Maximum", "Limits apply to"], (s.metrics || []).map(m =>
+          [m.name, preference(m.direction) || m.direction, m.minimum, m.maximum,
+            !limits(m) ? null : m.bounds_scope === "mean" ? "Mean" : "Each evaluation"])),
+        rawJson("Objective as JSON", policy));
     }
     function showSession() {
       const s = data.sessions[document.querySelector("#session").value],
         target = document.querySelector("#candidates");
       if (!s) return;
-      target.replaceChildren(el("h2", s.assignment || s.id));
-      if (s.objective_policy && s.objective_policy.description !== (s.assignment || s.id)) {
-        target.append(el("p", s.objective_policy.description));
-      }
+      shown = s;
+      outcome(s);
+      target.replaceChildren();
       progress(s, target);
-      if (s.objective_policy) {
-        const definitions = el("details");
-        definitions.append(el("summary", "Objective and metric definitions"), json(s.objective_policy));
-        definitions.append(
-          table(
-            ["Measurement", "Preference", "Minimum", "Maximum", "Limits apply to"],
-            (s.metrics || []).map((m) => [
-              m.name,
-              m.direction,
-              m.minimum,
-              m.maximum,
-              m.bounds_scope === "mean" ? "Mean" : "Each evaluation",
-            ]),
-          ),
-        );
-        target.append(definitions);
-      }
+      if (s.objective_policy) target.append(definitions(s));
+      candidateList(s, target);
       researcherOverview(s, target);
-      const rows = s.candidates.map((c, index) => {
-        const b = el("button", c.id);
-        b.onclick = () => openCandidate(s, c);
-        const e = currentEvidence(s, c);
-        return [
-          index + 1,
-          b,
-          c.parent_id || "seed",
-          c.imported ? c.status + " (imported)" : c.status,
-          e?.validity,
-          e?.evaluation,
-          e?.total_repeats,
-          metricList(e?.metrics),
-          s.selected?.[s.contract_hash] === c.id ? "Selected" : "",
-        ];
-      });
-      target.append(
-        table(
-          [
-            "Version",
-            "Candidate",
-            "Parent",
-            "Status",
-            "Validity",
-            "Evaluation",
-            "Repeats",
-            "Metrics",
-            "Selection",
-          ],
-          rows,
-        ),
-      );
       document.querySelector("#detail").replaceChildren();
-      if (s.candidates.length) showCandidate(s, s.candidates.at(-1));
+      const first = s.candidates.find(c => c.id === selectedId(s)) || s.candidates.at(-1);
+      if (first) showCandidate(s, first);
     }
     function render(d) {
       data = d;
-      document
-        .querySelector("#summary")
-        .append(
-          el(
-            "p",
-            `${d.run.mode} · evaluations charged ${d.run.solver_trial_starts} / ${d.run.max_solver_trial_starts} · reserved ${d.run.reserved_solver_trial_starts}`,
-          ),
-        );
-      if (d.run.extends)
-        document
-          .querySelector("#summary")
-          .append(
-            el(
-              "p",
-              `Extends ${d.run.extends.source}: ${d.run.extends.imported_candidates} candidates and their evidence imported`,
-            ),
-          );
-      document
-        .querySelector("#warnings")
-        .replaceChildren(...d.warnings.map((x) => el("p", x)));
+      const most = d.run.max_solver_trial_starts, spent = d.run.costs?.total;
+      document.querySelector("#summary").append(facts([["Mode", d.run.mode],
+        ["Evaluations used", d.run.solver_trial_starts + (most === "unlimited" ? ", no limit" : ` of ${most}`)],
+        d.run.reserved_solver_trial_starts > 0 && ["Reserved", d.run.reserved_solver_trial_starts],
+        spent?.priced_trajectory_count > 0 && ["Reported cost", dollars(spent.cost_usd) +
+          (spent.priced_trajectory_count < spent.trajectory_count
+            ? ` from ${spent.priced_trajectory_count} of ${spent.trajectory_count} agent sessions` : "")]]));
+      if (d.run.extends) document.querySelector("#summary").append(build("p", "note",
+        `Extends ${d.run.extends.source}: ${d.run.extends.imported_candidates} candidates and their evidence imported`));
+      const warnings = d.warnings.map(x => el("p", x));
+      document.querySelector("#warnings").replaceChildren(...(warnings.length > 3
+        ? [build("details", "", el("summary", warnings.length + " warnings about this run's records"), ...warnings)]
+        : warnings.length ? [el("strong", warnings.length === 1 ? "Warning" : "Warnings"), ...warnings] : []));
       const s = document.querySelector("#session");
       d.sessions.forEach((x, i) => {
         const o = el("option", x.id);
         o.value = i;
         s.append(o);
       });
+      document.querySelector("#session-picker").hidden = d.sessions.length < 2;
       s.onchange = showSession;
       showSession();
     }

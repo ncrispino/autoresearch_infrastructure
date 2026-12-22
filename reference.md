@@ -1652,20 +1652,22 @@ so the size of the run does not matter. Reload the page to see the progress of a
 run that is still going. It uses the first free port from 8710 to 8719, or
 `--port`.
 
-The server only reads. It serves the page, the run's index, and the trajectories
-that index lists, each checked against its recorded hash. Private evidence and
-other files are not reachable. It listens on `127.0.0.1`, so only this machine can
+The server only reads. It serves the page, the run's index, the trajectories that
+index lists, each checked against its recorded hash, and the images and audio that
+those trajectories name. Private evidence and other files are not reachable. It listens on `127.0.0.1`, so only this machine can
 open it. For a run on another machine, forward the port, as in
 `ssh -L 8710:127.0.0.1:8710 HOST`. `--host` listens on another address, but there
 is no login, so anyone who can reach that address can read the results.
 
 `ari view --html` writes a page that needs no server, to keep or to send. It holds
-every trajectory in full, so it refuses a run whose trajectories exceed 50 MB in
-total and writes nothing. `ari run` and `ari record` do not export a page.
+every trajectory in full with its images and audio, so it refuses a run whose
+trajectories exceed 50 MB in total and writes nothing. `ari run` and `ari record` do not export a page.
 
 `DIR` may be a run directory or a `Research` output. The page charts each metric
-by candidate and shows each candidate's files, diff, verdict and evaluations. When
-reading it, keep these in mind:
+by candidate and opens on the selected one. Each candidate has tabs for its result,
+its changes from its parent, its evaluations and its agent sessions. The result says
+how it compares with the selected candidate, or for the selected one, with the next
+best. When reading it, keep these in mind:
 
 - A candidate with no completed measurement is left out of the chart and never
   plotted as zero.
@@ -1677,8 +1679,12 @@ reading it, keep these in mind:
   shows a warning.
 - An agent's trajectory (ATIF) is its own record of its messages and tool calls.
   The page shows it as a transcript, with each result beside the call it answers.
-  Long text is folded and can be shown in full. "Show raw JSON" shows the saved
-  file.
+  Long text is folded and can be shown in full. Nothing in the file is left out:
+  fields with no place in the layout are under "More fields" and "Session fields",
+  "Step JSON" holds a step's exact values, and "Show raw JSON" shows the saved file.
+- Images and audio in a trajectory are shown when the file was saved beside it. The
+  recorded hash covers the trajectory, not these files. One that is missing, or at a
+  web address, is named but not loaded.
 - Researcher sessions are listed in the overview with their parent and the
   candidates they submitted. A candidate shows the session that submitted it, its
   review and its evaluations separately. When no record links a session to a

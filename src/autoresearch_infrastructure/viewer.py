@@ -19,6 +19,7 @@ from urllib.parse import quote
 from autoresearch_infrastructure.ledger import UNLIMITED
 from autoresearch_infrastructure.persistence import digest
 from autoresearch_infrastructure.source_tree import diff_trees, snapshot
+from autoresearch_infrastructure.traces import atif_media_names
 
 MAX_VIEWER_JSON_BYTES = 50_000_000
 MAX_PREVIEW_TRAJECTORY_BYTES = 50_000_000
@@ -1387,17 +1388,59 @@ def _trajectory_bytes(metadata: dict, output: Path) -> bytes:
     return raw
 
 
+def _media_type(raw: bytes) -> str | None:
+    """The type of an image or audio file by its first bytes. A trajectory can name any file, so its word is not used."""
+    if raw[:4] == b"RIFF":
+        return {b"WEBP": "image/webp", b"WAVE": "audio/wav"}.get(raw[8:12])
+    if raw[4:8] == b"ftyp":
+        return "audio/mp4"
+    if raw[:4] == b"FORM":
+        return "audio/aiff" if raw[8:12] in {b"AIFF", b"AIFC"} else None
+    signatures = {
+        b"\x89PNG\r\n\x1a\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF8": "image/gif", b"OggS": "audio/ogg",
+        b"fLaC": "audio/flac", b"\x1aE\xdf\xa3": "audio/webm", b"\xff\xf1": "audio/aac", b"\xff\xf9": "audio/aac",
+        b"ID3": "audio/mpeg", b"\xff\xfb": "audio/mpeg", b"\xff\xf3": "audio/mpeg", b"\xff\xf2": "audio/mpeg",
+    }
+    return next((kind for start, kind in signatures.items() if raw.startswith(start)), None)
+
+
+def _trajectory_media(metadata: dict, output: Path, name: str) -> tuple[str, bytes] | None:
+    """An image or audio file saved beside a trajectory that names it, or None when there is no such file."""
+    if Path(name).is_absolute():
+        return None
+    folder = Path(_trajectory_source(metadata)).parent
+    try:
+        raw = _read_bounded(_safe_child(output, (folder / name).as_posix()))
+    except (ValueError, OSError):
+        return None
+    kind = _media_type(raw)
+    return kind and (kind, raw)
+
+
 def _snapshot_trajectories(data: dict, output: Path) -> dict[str, dict]:
-    """The text of every trajectory the page shows, or an error when they are too large for one page."""
+    """Every trajectory the page shows, with its images and audio, or an error when they are too large for one page."""
     references = _trajectory_references(data)
+
+    def check(total: int) -> None:
+        if total > MAX_PREVIEW_TRAJECTORY_BYTES:
+            raise ValueError(
+                f"The run's agent trajectories come to {total / 1e6:.1f} MB or more, and one HTML page holds at most "
+                f"{MAX_PREVIEW_TRAJECTORY_BYTES / 1e6:g} MB, so no page was written. The saved results are unchanged. "
+                f"Browse them, with every trajectory, using: ari serve {shlex.quote(str(output))}")
+
     total = sum(_safe_child(output, _trajectory_source(value)).stat().st_size for value in references.values())
-    if total > MAX_PREVIEW_TRAJECTORY_BYTES:
-        raise ValueError(
-            f"The run's agent trajectories come to {total / 1e6:.1f} MB, and one HTML page holds at most "
-            f"{MAX_PREVIEW_TRAJECTORY_BYTES / 1e6:g} MB, so no page was written. The saved results are unchanged. "
-            f"Browse them, with every trajectory, using: ari serve {shlex.quote(str(output))}")
-    return {key: {"sha256": value["sha256"], "raw": _trajectory_bytes(value, output).decode("utf-8")}
-            for key, value in references.items()}
+    check(total)
+    saved = {}
+    for key, value in references.items():
+        raw, media = _trajectory_bytes(value, output), {}
+        for name in sorted(atif_media_names(json.loads(raw))):
+            found = _trajectory_media(value, output, name)
+            if found is not None:
+                media[name] = f"data:{found[0]};base64,{base64.b64encode(found[1]).decode()}"
+                total += len(media[name])
+                check(total)
+        saved[key] = {"sha256": value["sha256"], "raw": raw.decode("utf-8"), "media": media}
+    return saved
 
 
 def write_html_preview(

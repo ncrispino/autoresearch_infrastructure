@@ -309,9 +309,9 @@ summary.json   the outcome of the last run
 ```
 
 `ari serve <dir>` opens these results in a web browser. The page charts each
-metric by candidate and shows how many proposals were valid. Select a candidate to see its files, its diff from its parent, the
-review, the measurements, and transcripts of the agents' sessions. To keep or send
-one self-contained page, run `ari view <dir> --html <file>`.
+metric by candidate and shows how many proposals were valid. Select a candidate to
+see its proposal and verdict, its diff from its parent, its measurements, and
+transcripts of the agents' sessions. To keep or send one self-contained page, run `ari view <dir> --html <file>`.
 
 Integrations can register any validated Harbor `Trajectory` with
 `publish_atif`, then serve its jobs directory through
