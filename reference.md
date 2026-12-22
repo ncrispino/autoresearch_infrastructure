@@ -147,7 +147,7 @@ sandbox_timeout_secs = 14400
 
 | `[sandbox]` key | Meaning |
 | --- | --- |
-| `type` | A Harbor environment type: `modal`, `daytona`, `e2b`, `runloop` and others. `docker` is the default. |
+| `type` | A Harbor environment type, from [the list below](#sandbox-types). `docker` is the default. |
 | `import_path` | An environment class of your own, as `"module:Class"`, instead of `type`. |
 | `kwargs` | That environment's options, as `--ek` gives them to Harbor. They are saved in `plan.json`, so write no secrets here. |
 | `cpu_enforcement_policy`, `memory_enforcement_policy` | As in a Harbor job. |
@@ -189,6 +189,61 @@ What differs from local Docker:
 
 The sandbox is part of what makes results comparable, so `ari extend` refuses a
 different one.
+
+#### Sandbox types
+
+These are the types in Harbor 0.24.0, the version ARI pins. ARI passes each one
+through in the same way, but its tests cover only the calls it makes to Modal, with
+Modal's SDK replaced. **No type has been tried with ARI on its real service yet**,
+so do a small run first. Install the extra as `harbor[<extra>]==0.24.0`.
+
+Hosted sandboxes:
+
+| `type` | Service | Extra | Credentials |
+| --- | --- | --- | --- |
+| `modal` | Modal | `modal` | `modal token new`, or `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` |
+| `daytona` | Daytona | `daytona` | `DAYTONA_API_KEY` |
+| `e2b` | E2B | `e2b` | `E2B_API_KEY` |
+| `runloop` | Runloop | `runloop` | `RUNLOOP_API_KEY` |
+| `beam` | Beam | `beam` | `beam login`, or `BEAM_TOKEN` |
+| `blaxel` | Blaxel | `blaxel` | `BL_WORKSPACE` and `BL_API_KEY` |
+| `cwsandbox` | CoreWeave Sandbox | `cwsandbox` | See the provider |
+| `hf-sandbox` | Hugging Face | `hf-sandbox` | `hf auth login`, or `HF_TOKEN` |
+| `hyperbrowser` | Hyperbrowser | `hyperbrowser` | `HYPERBROWSER_API_KEY` |
+| `islo` | ISLO | `islo` | `ISLO_API_KEY` |
+| `langsmith` | LangSmith | `langsmith` | `LANGSMITH_API_KEY` |
+| `mosaic` | Mosaic Sandbox | `mosaic` | `mos login`, or `MOSAIC_API_TOKEN` |
+| `novita` | Novita | `novita` | `NOVITA_API_KEY` |
+| `prime` | Prime Intellect | `prime` | See the provider |
+| `runta` | Runta | `runta` | `RUNTA_TOKEN` |
+| `smol` | Smol, on this machine or in Smol Cloud | `smol` | See the provider |
+| `tensorlake` | TensorLake | `tensorlake` | `TENSORLAKE_API_KEY` |
+| `vercel` | Vercel Sandbox | `vercel` | `VERCEL_TOKEN` |
+| `use-computer` | use.computer desktops | `use-computer` | See the provider |
+| `cua-cloud` | Cua Cloud desktops | `cua` | See the provider |
+
+Your own cloud account, cluster or server:
+
+| `type` | Runs on | Extra |
+| --- | --- | --- |
+| `ec2` | Amazon EC2 | `ec2` |
+| `gke` | Google Kubernetes Engine | `gke` |
+| `ack` | Any Kubernetes cluster in your kubeconfig. Images are built locally and pushed to your registry | |
+| `openshift` | OpenShift, through `oc` | |
+| `skypilot` | SkyPilot | `skypilot` |
+| `opensandbox` | An OpenSandbox server, named by `OPENSANDBOX_DOMAIN` | `opensandbox` |
+
+This machine, without a cloud: `docker`, `podman`, `singularity`,
+`apple-container` (Macs with Apple silicon) and `kata` (Linux with KVM).
+
+Two limits rule some of these out:
+
+- **Graders need the network off.** `ack`, `apple-container`, `cua-cloud`,
+  `hf-sandbox`, `openshift`, `singularity` and `use-computer` do not offer that in
+  Harbor, and neither does `gke` for a single container, so Harbor refuses the
+  grader unless the task sets `network=True`.
+- **Some need a prebuilt image.** `cwsandbox` and `opensandbox` do not build a
+  Dockerfile, so give them a pushed image.
 
 ## Commands
 
