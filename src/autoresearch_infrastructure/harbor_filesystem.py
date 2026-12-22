@@ -146,7 +146,9 @@ def _isolation(task: Path, recorder) -> Path:
         "user": f"{os.getuid()}:{os.getgid()}",
         "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
         "pids_limit": 512, "init": True, "environment": environment,
-        "tmpfs": ["/tmp:rw,nosuid,size=1g,mode=1777", "/installed-agent:rw,nosuid,size=128m,mode=1777"],
+        # Agents write logs under /logs during setup. Harbor mounts its own log directories beneath this one.
+        "tmpfs": ["/tmp:rw,nosuid,size=1g,mode=1777", "/installed-agent:rw,nosuid,size=128m,mode=1777",
+                  "/logs:rw,nosuid,size=128m,mode=1777"],
     }}})
     return isolation
 
