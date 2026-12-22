@@ -165,7 +165,8 @@ def test_a_ledger_counts_an_unlimited_kind_and_only_evaluations_may_be_unlimited
                 {"max_evaluations": True}, {"max_evaluations": None}):
         with pytest.raises(ValueError, match="Limits must be positive integers"):
             ari.Limits(**bad)
-    assert ari.Limits().max_evaluations == 20
+    assert ari.Limits().max_evaluations == "unlimited"
+    assert ari.RunSettings.parse({"reviewer": False}).limits.max_evaluations == "unlimited"
 
 
 @pytest.mark.parametrize("evaluations, sessions", [("unlimited", "unlimited"), (4, 12)])

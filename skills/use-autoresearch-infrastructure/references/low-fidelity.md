@@ -68,8 +68,8 @@ cp -r --no-preserve=mode <screen-run>/research/sessions/research/history/candida
 ari record <task-directory> --config confirm.toml --output <confirm-run> --image <image-id>
 ```
 
-`confirm.toml` needs no `[researcher]`. Give it `candidates = 2` and enough
-`evaluations` for two candidates on the confirmation cases. Without a
+`confirm.toml` needs no `[researcher]`. Give it `candidates = 2`. If you also
+set `evaluations`, allow for two candidates on the confirmation cases. Without a
 researcher, the settings must also say who reviews. A `[reviewer]` table reviews
 both candidates again and uses two `reviewer` starts. `reviewer = false` relies
 on the task's validity function and on the review that the selected candidate passed in the

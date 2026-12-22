@@ -27,7 +27,7 @@ The other two functions work the same way in these respects:
   otherwise build their own Dockerfile.
 - Each evaluation is one Harbor trial and uses one `solver_trial` start, whether
   or not the trial succeeds. The function sets the most `solver_trial` starts to
-  the `evaluations` limit.
+  the `evaluations` limit, which is unlimited by default.
 - The Harbor task's own verifier produces the reward. A trial that finishes with
   a low reward is a completed measurement. A trial that Harbor could not finish
   leaves the evaluation incomplete.

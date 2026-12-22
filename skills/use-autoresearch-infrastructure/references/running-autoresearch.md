@@ -93,7 +93,7 @@ the number of proposals you want and `C` the number of cases.
 | `[limits]` key | Set it to |
 | --- | --- |
 | `candidates` | At least `P + 1`, for the baseline. Rejected candidates count too. |
-| `evaluations` | At least `candidates × C × repeats`, or `"unlimited"` to let `candidates` and `repeats` alone bound the run |
+| `evaluations` | Leave it out for no limit, so `candidates` and `repeats` bound the run. To cap the total, at least `candidates × C × repeats`. |
 | `repeats` | How many times each candidate is measured on each case. The default is 1. |
 | `parallel` | How many evaluations run at a time. The default is 1. |
 

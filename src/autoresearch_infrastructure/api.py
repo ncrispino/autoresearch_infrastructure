@@ -232,8 +232,9 @@ class Limits:
     ``max_candidates``
         Candidates that may be saved, including the baseline.
     ``max_evaluations``
-        Evaluations that may start, or ``"unlimited"`` to count them without a
-        limit. A failed evaluation still counts.
+        Evaluations that may start. The default, ``"unlimited"``, counts them
+        without a limit, since candidates and repeats already bound the work. A
+        failed evaluation still counts.
     ``max_repeats``
         The most repeats one candidate may be given.
     ``selection_repeats``
@@ -242,7 +243,7 @@ class Limits:
         Evaluations of one candidate that may run at the same time.
     """
 
-    max_evaluations: int | str = 20
+    max_evaluations: int | str = UNLIMITED
     max_candidates: int = 10
     max_repeats: int = 3
     selection_repeats: int = 1

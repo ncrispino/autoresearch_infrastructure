@@ -99,7 +99,7 @@ Run settings are one TOML file, `run.toml`, with six tables and no others:
 | `[limits]` key | Default | Meaning |
 | --- | --- | --- |
 | `candidates` | 10 | Candidates the run may save, including the baseline. |
-| `evaluations` | 20 | Evaluations the run may start, or `"unlimited"`. See [Unlimited evaluations](#unlimited-evaluations). |
+| `evaluations` | `"unlimited"` | Evaluations the run may start. See [The evaluation limit](#the-evaluation-limit). |
 | `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. See [Repeats](#repeats). |
 | `parallel` | 1 | Evaluations that run at the same time. |
 
@@ -131,19 +131,20 @@ use Harbor's own configuration. The
 [curve-fitting settings](examples/curve-fitting/run.toml) are a complete example
 with agents, and [local.toml](examples/curve-fitting/local.toml) is one without.
 
-### Unlimited evaluations
+### The evaluation limit
 
-A run needs `candidates` x cases x `repeats` evaluations, so a fixed limit goes
-stale when you add a case. `evaluations = "unlimited"` removes only that limit;
-in Python it is `ari.Limits(max_evaluations="unlimited")`. Candidates, repeats,
-agent starts and a `score_ceiling` still end the run, and so does any limit your
-evaluator sets itself. Starts are still counted and saved, failed ones included,
-and shown as `300 (unlimited)`. ARI still does not retry a failed evaluation by
-itself, but each time you rerun the command to finish one, it starts again with
-no limit on the total.
+By default a run may start any number of evaluations, because the other limits
+already bound it: `candidates` x cases x `repeats` when none fails. Agent starts,
+a `score_ceiling` and any limit your evaluator sets itself still apply too. To
+cap the total, set `evaluations` to a number, or `ari.Limits(max_evaluations=12)`
+in Python; a candidate that no longer fits is not started.
 
-`run.settings.limits.max_evaluations` is then the text `"unlimited"`, which
-`run.starts(...)` accepts as a limit. A task that computes with it, for example to
+Evaluations are counted and saved either way, failed ones included, and shown as
+`300 (unlimited)`. ARI does not retry a failed evaluation by itself. Each time
+you rerun the command to finish one, it is evaluated and counted again.
+
+Without a number, `run.settings.limits.max_evaluations` is the text
+`"unlimited"`, which `run.starts(...)` accepts as a limit. A task that computes with it, for example to
 size a budget of its own, should use a number from `[task]` instead. `ari extend`
 can go from a number to `"unlimited"`, but not back.
 
@@ -770,8 +771,8 @@ at 1 when the result is deterministic.
   case. It can be selected only when all of them are complete.
 - The score is computed from the mean of each metric over those measurements.
   Researchers also see each repeat as its own row in `scores.json`.
-- Each repeat uses one of the run's `evaluations`, so allow
-  candidates x cases x `repeats`, or set it to `"unlimited"`.
+- Each repeat is one evaluation. If you set `evaluations`, allow
+  candidates x cases x `repeats`.
 - `context.repeat` is the repeat's number, from 1. An evaluator can use it as a
   random seed, so that every candidate is measured on the same seeds.
 
@@ -884,7 +885,7 @@ The two that start a solver do the following:
 - They read the solver from `[task.solver]` in the run settings.
 - They use each key of `harbor_tasks` as a case name.
 - They use one `solver_trial` start for each evaluation and allow as many as
-  `evaluations` in `[limits]`, which may be `"unlimited"`.
+  `evaluations` in `[limits]`, unlimited by default.
 - They build each Harbor task's image from its Dockerfile. To use a prepared
   image, write `image = "sha256:..."` under `[task]`.
 
