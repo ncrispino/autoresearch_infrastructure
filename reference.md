@@ -101,6 +101,7 @@ Run settings are one TOML file, `run.toml`, with five tables and no others:
 | `evaluations` | 20 | Evaluations the run may start. |
 | `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. |
 | `parallel` | 1 | Evaluations that run at the same time. |
+| `retries` | 0 | Times an evaluation that failed is tried again. See [Retries](#retries). |
 
 | `[review]` key | Default | Meaning |
 | --- | --- | --- |
@@ -292,7 +293,7 @@ arguments are:
 | --- | --- |
 | `validity` | A validity function, an `LLMValidity` or a `FileValidity`. See [Validity](#validity). |
 | `evaluation_config` | JSON data that names fixed inputs that are not code, such as a dataset version. |
-| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations` and `max_repeats`, the most repeats one candidate may have (default 3). |
+| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations`, `evaluation_retries` and `max_repeats`, the most repeats one candidate may have (default 3). |
 | `tasks` | The case names. |
 | `conditions` | Optional names of a second dimension. Every case is evaluated under every condition. |
 | `metrics` | Every `Metric` the evaluator returns. Optional when the objective names them all. |
@@ -590,6 +591,27 @@ and repeat.
 If the evaluator raises, the evaluation is recorded as missing and still counts
 against the evaluation limit. Files in `context.artifacts` are hashed and saved with
 the result.
+
+### Retries
+
+A repeat measures a candidate again. A retry replaces a measurement that failed:
+the evaluator raised, or returned `completed=False`. Set `retries` in `[limits]`,
+or `evaluation_retries` in `ari.Limits`, for evaluations that can fail for reasons
+unrelated to the candidate, such as a dropped connection. It is off by default.
+
+- After the other evaluations of the candidate finish, only the failed ones run
+  again, up to `retries` more times each.
+- Each try uses one of the run's `evaluations`, so leave room for them. If too few
+  remain to retry every failed evaluation, none is retried and the candidate stays
+  incomplete.
+- Every attempt and its error stay in ARI's records. Only the last one counts.
+- A low score is not a failure and is never retried.
+- With retries on, `ari run` starts no researcher if the baseline's evaluation is
+  still unfinished after them.
+
+For any other policy, such as waiting between tries or retrying only some errors,
+write the loop in your evaluator: one call is one evaluation, whatever it does
+inside.
 
 The evaluator runs in the controller process, as do the validity function and the objective
 function. ARI never imports or executes candidate files. An evaluator that

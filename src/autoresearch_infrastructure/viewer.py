@@ -37,6 +37,7 @@ _STATUS_TONES = {
     "error": "bad",
     "failed": "bad",
     "infrastructure_error": "bad",
+    "incomplete": "bad",
     "timeout": "bad",
     "resource_exhausted": "bad",
 }

@@ -228,6 +228,11 @@ class Limits:
         Complete repeats a candidate needs before it can be selected.
     ``parallel_evaluations``
         Evaluations of one candidate that may run at the same time.
+    ``evaluation_retries``
+        How many more times one evaluation is tried when it fails: the
+        evaluator raised, or returned ``completed=False``. Off by default. Each
+        try counts as an evaluation. A repeat measures again; a retry replaces
+        a measurement that did not finish.
     """
 
     max_evaluations: int = 20
@@ -235,10 +240,15 @@ class Limits:
     max_repeats: int = 3
     selection_repeats: int = 1
     parallel_evaluations: int = 1
+    evaluation_retries: int = 0
 
     def __post_init__(self):
-        if any(type(v) is not int or v < 1 for v in asdict(self).values()):
+        values = asdict(self)
+        retries = values.pop("evaluation_retries")
+        if any(type(v) is not int or v < 1 for v in values.values()):
             raise ValueError("Limits must be positive integers")
+        if type(retries) is not int or retries < 0:
+            raise ValueError("Evaluation retries must be a nonnegative integer")
         if self.selection_repeats > self.max_repeats or self.parallel_evaluations > 128:
             raise ValueError("Invalid repeat or parallel limit")
 

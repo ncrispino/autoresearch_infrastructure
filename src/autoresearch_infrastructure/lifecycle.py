@@ -228,7 +228,42 @@ class EvaluationLifecycle:
     def _cell_key(task_id: str, condition: str, repeat: int) -> str:
         return f"{task_id}/{condition}/{repeat}"
 
-    def _evaluate(
+    def _evaluate(self, session_id: str, candidate_id: str, spec, contract_hash: str, total_repeats: int,
+                  evaluation_tasks: tuple[str, ...] | None = None) -> None:
+        """Measure the missing cells, then retry the failed ones while their retries and the budget last."""
+        arguments = (session_id, candidate_id, spec, contract_hash, total_repeats, evaluation_tasks)
+        self._evaluate_once(*arguments)
+        record = self._session(session_id)["candidates"][candidate_id]
+        cells = record["evidence"][contract_hash]["cells"]
+        while failed := {
+            key for key, cell in cells.items()
+            if cell["repeat"] <= total_repeats and cell["task_id"] in (evaluation_tasks or record["scope"])
+            and self._retry_due(cell)
+        }:
+            # An unaffordable retry must not hide the failure that caused it behind a budget error.
+            if not self._can_retry(session_id, len(failed)):
+                break
+            self._evaluate_once(*arguments, only=failed)
+
+    def _can_retry(self, session_id: str, count: int) -> bool:
+        """Whether the remaining budget covers trying ``count`` failed cells again."""
+        return count <= min(self.available_trial_start_capacity,
+                            self.available_instance_trial_start_capacity(session_id))
+
+    def _retry_due(self, cell: dict) -> bool:
+        """Whether a cell's last attempt failed and it has retries left.
+
+        An attempt fails when the evaluator raises or reports ``completed=False``.
+        One interrupted by a stopped controller is neither a failure nor a retry.
+        """
+        failures = [
+            attempt["status"] in {"infrastructure_error", "incomplete"}
+            or attempt["status"] == "completed" and not attempt["result"]["completed"]
+            for attempt in cell["trial_starts"]
+        ]
+        return bool(failures) and failures[-1] and sum(failures) <= self.config.evaluation_retries
+
+    def _evaluate_once(
         self,
         session_id: str,
         candidate_id: str,
@@ -236,7 +271,10 @@ class EvaluationLifecycle:
         contract_hash: str,
         total_repeats: int,
         evaluation_tasks: tuple[str, ...] | None = None,
+        *,
+        only: set[str] | None = None,
     ) -> None:
+        """Run every cell without a saved result once, or only the named cells."""
         session = self._session(session_id)
         record = session["candidates"][candidate_id]
         evidence = record["evidence"][contract_hash]
@@ -255,7 +293,9 @@ class EvaluationLifecycle:
             for repeat in range(1, total_repeats + 1):
                 for condition in self._conditions(spec.role):
                     key = self._cell_key(task_id, condition, repeat)
-                    if evidence["cells"].get(key, {}).get("status") != "completed":
+                    if key in only if only is not None else (
+                        evidence["cells"].get(key, {}).get("status") != "completed"
+                    ):
                         missing.append((key, task_id, condition, repeat))
         if not missing:
             self._complete_evidence(session_id, candidate_id, contract_hash, total_repeats, requested_tasks)
@@ -285,6 +325,11 @@ class EvaluationLifecycle:
                     "trial_starts": [],
                 },
             )
+            if cell["status"] == "completed":
+                # Its evaluator reported an unfinished measurement: keep the attempt, but no longer count it.
+                cell["trial_starts"][-1]["status"] = "incomplete"
+                cell["status"] = "missing"
+                del cell["result"]
             trial_start = {
                 "number": len(cell["trial_starts"]) + 1,
             }

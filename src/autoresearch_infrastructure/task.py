@@ -21,6 +21,7 @@ _LIMITS = {
     "evaluations": "max_evaluations",
     "repeats": "selection_repeats",
     "parallel": "parallel_evaluations",
+    "retries": "evaluation_retries",
 }
 _TIMEOUTS = ("override_timeout_sec", "override_setup_timeout_sec", "max_timeout_sec")
 # [review] keys and their defaults. ``verdict_retries`` matches review.VERDICT_RETRIES.
@@ -153,7 +154,8 @@ class RunSettings:
 
     ``[limits]``
         ``candidates`` and ``evaluations`` this run may use, ``repeats`` of each
-        case per candidate, and ``parallel`` evaluations at a time.
+        case per candidate, ``parallel`` evaluations at a time, and ``retries``
+        of an evaluation that fails (default 0).
     ``[researcher]``
         The Harbor agent that proposes candidates. Leave it out to propose them
         yourself.
