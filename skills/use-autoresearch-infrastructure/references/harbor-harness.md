@@ -350,7 +350,7 @@ Known limits of the packaged plans:
 ### Trials that did not finish
 
 A trial that did not finish has no score. To display its partial trajectories,
-pass `--partial-evidence <file>` to `ari view` or `ari inspect`. The file is a
+pass `--partial-evidence <file>` to `ari serve`, `ari view` or `ari inspect`. The file is a
 JSON inventory that you write. It has `schema_version` 1, `run_state_sha256`
 matching the saved run state, and `records` that name each result path with its
 candidate hash, contract hash and solver sessions. The viewer attaches only what

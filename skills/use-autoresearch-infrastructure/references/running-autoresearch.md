@@ -189,7 +189,7 @@ Candidates: 0 of 5 used
 Evaluations: 0 of 4 used
 Review: the task's validity function
 Workspace: /tmp/curve-check/research/sessions/research/workspace/candidate
-Viewer: ari view /tmp/curve-check --html <new-file.html>
+Browse: ari serve /tmp/curve-check
 ```
 
 With agents configured, the output also lists `Agent starts`: those used and the limit for each kind.
@@ -235,20 +235,20 @@ counted in the new directory.
 
 ## Read the results
 
-`ari run` and `ari record` write `summary.json` and `viewer.html` in the run
-directory. The summary lists each candidate's status, reasons, metrics and
-score, the selected candidate, and the budget and starts used. Its `stopped`
+`ari run` and `ari record` write `summary.json` in the run directory. It
+lists each candidate's status, reasons, metrics and score, the selected candidate, and the budget and starts used. Its `stopped`
 field names the budget that ended the run. `observed_cost_usd` is the sum of the
 costs that agents reported. `total_cost_usd` is `null` when any start reported no
 cost, because an unreported cost is unknown.
 
 ```sh
-ari view <run-directory> --html <new-file.html>   # one HTML page
+ari serve <run-directory>                         # browse in a web browser, until Ctrl+C
+ari view <run-directory> --html <new-file.html>   # export one self-contained page
 ari inspect <run-directory>                       # the same data as JSON
 ```
 
-The page shows candidates, diffs, verdicts, scores and the original trajectories
-of the researcher, the reviewer and any model-driven solver.
+`ari serve` keeps running, so give the user the command instead of waiting for it.
+The page shows candidates, diffs, verdicts, scores and transcripts of the researcher, the reviewer and any model-driven solver.
 
 <a id="another-optimization-task"></a>
 

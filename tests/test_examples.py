@@ -48,7 +48,7 @@ def test_curve_demo_measures_each_fit_and_rejects_the_out_of_range_proposal(tmp_
     for artifact in artifacts:
         assert len(json.loads(artifact.read_text())["observations"]) == 13
         assert artifact.with_name("fit.svg").read_text().startswith("<svg xmlns=")
-    assert Path(summary["viewer"]).is_file()
+    assert not (tmp_path / "demo/viewer.html").exists()  # exporting a page is a separate command
 
 
 @docker

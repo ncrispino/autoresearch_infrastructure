@@ -44,25 +44,27 @@ def capture_atif(source: Path, destination: Path, *, harbor_validation: bool = F
     return metadata
 
 
-def atif_media_paths(document: dict) -> tuple[Path, ...]:
-    """Return safe local media paths referenced by an ATIF document."""
-    found: set[Path] = set()
-
-    def visit(value) -> None:
+def atif_media_names(document: dict) -> set[str]:
+    """Every local media path an ATIF document names, exactly as written and not checked."""
+    found: set[str] = set()
+    pending: list = [document]
+    while pending:
+        value = pending.pop()
         if isinstance(value, dict):
             if value.get("type") in {"image", "audio"}:
                 source = value.get("source")
                 media = source.get("path") if isinstance(source, dict) else None
                 if isinstance(media, str) and "://" not in media:
-                    path = Path(media)
-                    if path.is_absolute() or ".." in path.parts or not path.parts:
-                        raise RuntimeError("Harbor ATIF contains an unsafe local media path")
-                    found.add(path)
-            for child in value.values():
-                visit(child)
+                    found.add(media)
+            pending.extend(value.values())
         elif isinstance(value, list):
-            for child in value:
-                visit(child)
+            pending.extend(value)
+    return found
 
-    visit(document)
+
+def atif_media_paths(document: dict) -> tuple[Path, ...]:
+    """Return safe local media paths referenced by an ATIF document."""
+    found = {Path(name) for name in atif_media_names(document)}
+    if any(path.is_absolute() or ".." in path.parts or not path.parts for path in found):
+        raise RuntimeError("Harbor ATIF contains an unsafe local media path")
     return tuple(sorted(found, key=lambda path: path.as_posix()))

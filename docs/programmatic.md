@@ -60,8 +60,8 @@ The task's validity function alone decides validity.
 
 ## View the results
 
-The demo and `ari record` write `viewer.html` in the run directory. To export the
-page elsewhere, run `ari view ../ari-runs/curve --html ../ari-runs/curve.html`.
+Run `ari serve ../ari-runs/curve` and open the address it prints. To export one
+self-contained page, run `ari view ../ari-runs/curve --html ../ari-runs/curve.html`.
 
 The screenshots below come from a run of the scripted demo. The first chart shows
 a metric for each candidate. The validity panel counts proposals and leaves out
@@ -78,10 +78,10 @@ beside that evaluation's metrics.
 
 ![The selected candidate's verdict, its three metrics, and the evaluator's plot of the quadratic through the thirteen observations.](assets/curve-viewer.png)
 
-Every candidate has its parent, verdict, metrics and a diff from its parent. The
-invalid proposal shows the reason the validity function gave.
+Every candidate has its parent, verdict and metrics, and its Changes tab shows the
+diff from its parent. The invalid proposal shows the reason the validity function gave.
 
-![The table of five candidates with candidate-0004 selected, and the invalid candidate-0005 with its coefficient diff and verdict.](assets/curve-comparison.png)
+![The table of five candidates with candidate-0004 selected, and the invalid candidate-0005 with its proposal and verdict.](assets/curve-comparison.png)
 
 </details>
 
@@ -116,7 +116,7 @@ with run.research as research:
 ```
 
 Each pass starts from the selected candidate, which is the best valid candidate
-so far. `run.save` writes `summary.json` and `viewer.html`. The settings allow
+so far. `run.save` writes `summary.json`. The settings allow
 four evaluations, so this loop uses the whole budget.
 
 Without a task file, construct `ari.Research` directly. The

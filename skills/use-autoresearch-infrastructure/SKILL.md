@@ -32,12 +32,12 @@ user's explicit approval of the budget. `ari check` is free and starts nothing.
 2. Put limits and agents in `run.toml` beside it.
 3. Verify with `ari check`.
 4. Give the user the `ari run` command, or `ari record` when they make the edits themselves.
-5. Inspect results with `ari view`.
+5. Inspect results with `ari inspect`, and give the user the `ari serve` command to browse them.
 
 ```sh
 ari check  <task-directory> --output <run-directory> --image <image-id>
 ari run    <task-directory> --output <run-directory> --image <image-id>
-ari view   <run-directory> --html <new-file.html>
+ari serve  <run-directory>
 ```
 
 To go past a finished run's limits, or to judge its candidates again under a
@@ -189,7 +189,7 @@ Before asking for approval, tell the user:
   them, and the models each role uses. Starts are counts. They do not limit
   tokens or cost.
 - The exact `ari run` command, with the image ID and a fresh run directory.
-- Where results go: the run directory, its `summary.json` and its `viewer.html`.
+- Where results go: the run directory, its `summary.json`, and `ari serve` to browse them.
 - What `ari check` printed, and what you could not test without paid starts.
 
 After a run, read `summary.json` or run `ari inspect <run-directory>`. Report the

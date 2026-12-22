@@ -7,7 +7,6 @@ A run directory holds::
     context/        the researcher's read-only task material
     research/       saved candidates, verdicts and measurements
     summary.json    the outcome of the last ``run`` or ``record``
-    viewer.html     the same results as a page
 """
 
 from __future__ import annotations
@@ -107,11 +106,6 @@ class OpenRun:
         return ", then ".join(parts) or "off"
 
     def save(self, summary: dict) -> dict:
-        viewer = self.output / "viewer.html"
-        viewer.unlink(missing_ok=True)
-        from .viewer import write_html_preview
-
-        summary["viewer"] = write_html_preview(self.research.output, viewer)["preview"]
         write_json(self.output / "summary.json", summary)
         return summary
 

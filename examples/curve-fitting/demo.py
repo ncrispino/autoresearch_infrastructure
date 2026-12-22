@@ -65,7 +65,7 @@ def main(argv=None):
             metrics = {name: round(value, 2) for name, value in (row["metrics"] or {}).items()}
             print(row["candidate_id"], row["status"], row["evaluation"], metrics or row["reasons"])
         print("Selected:", summary["selected"])
-        print("Viewer:", summary["viewer"])
+        print("Browse: ari serve", summary["output"])
     return summary
 
 

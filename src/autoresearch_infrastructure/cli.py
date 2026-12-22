@@ -3,6 +3,7 @@
 import argparse
 import contextlib
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -33,7 +34,8 @@ def main(argv=None):
             command.add_argument("--from", dest="source", type=Path, required=True,
                                  help="The finished run directory to read; it is not modified")
     for name, summary in {
-        "view": "Export the results of a run as one HTML page.",
+        "serve": "Browse the results of a run in a web browser, reading its files in place.",
+        "view": "Export the results of a run as one self-contained HTML page.",
         "inspect": "Print the results of a run as JSON.",
         "sealed": "Print the held-out rewards a Harbor deliverable task recorded privately, as JSON.",
     }.items():
@@ -41,6 +43,10 @@ def main(argv=None):
         command.add_argument("output", type=Path, help="A run directory or an experiment output")
         if name == "view":
             command.add_argument("--html", type=Path, required=True, help="A new file to write")
+        if name == "serve":
+            command.add_argument("--port", type=int, help="Port to listen on; default is the first free one from 8710")
+            command.add_argument("--host", default="127.0.0.1",
+                                 help="Address to listen on. The default accepts only this machine; there is no login")
         if name != "sealed":
             command.add_argument("--partial-evidence", type=Path,
                                  help="Inventory of partial native evidence approved by the controller")
@@ -88,10 +94,22 @@ def main(argv=None):
     from .viewer import build_index, write_html_preview
 
     output = args.output / "research" if (args.output / "research/state.json").is_file() else args.output
-    if args.command == "view":
-        print(json.dumps(write_html_preview(output, args.html, partial_evidence=args.partial_evidence)))
-    else:
-        print(json.dumps(build_index(output, partial_evidence=args.partial_evidence), indent=2))
+    try:
+        if args.command == "serve":
+            from .serve import open_server
+
+            with open_server(output, host=args.host, port=args.port,
+                             partial_evidence=args.partial_evidence) as server:
+                print(f"Browse the run at {server.url} (Ctrl+C to stop)", flush=True)
+                with contextlib.suppress(KeyboardInterrupt):
+                    server.serve_forever()
+        elif args.command == "view":
+            print(json.dumps(write_html_preview(output, args.html, partial_evidence=args.partial_evidence)))
+        else:
+            print(json.dumps(build_index(output, partial_evidence=args.partial_evidence), indent=2))
+    except (ValueError, OSError) as error:
+        print(f"ari {args.command}: {type(error).__name__}: {error}", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -184,7 +202,7 @@ def _print(summary: dict) -> None:
         source = summary["reevaluates"]
         print(f"Re-evaluates: {source['source']} ({len(source['pending'])} candidates still to evaluate)")
     print("Workspace:", summary["workspace"])
-    print("Viewer:", summary.get("viewer") or f"ari view {summary['output']} --html <new-file.html>")
+    print("Browse:", f"ari serve {shlex.quote(summary['output'])}")
 
 
 if __name__ == "__main__":
