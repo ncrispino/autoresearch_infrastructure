@@ -18,8 +18,9 @@ Two scripts keep a held-out score held out:
 - the ``sealed`` script's rewards are written only to the evaluation's private
   evidence. No researcher input and no selection step reads them.
 
-Only Docker is needed to grade. The ``harbor`` package is needed only to derive
-the researcher's environment.
+Only Docker is needed to grade, or a ``Sandbox``, which runs the same scripts
+on another provider with uploaded copies in place of mounts. The ``harbor`` package is needed only to derive
+the researcher's environment and for a sandbox.
 """
 
 from __future__ import annotations
@@ -30,16 +31,19 @@ import json
 import math
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
 import threading
 import tomllib
+from dataclasses import asdict
 from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from .api import Evaluation, Metric, MetricSchema
 from .persistence import digest, write_json
+from .sandbox import SandboxTimeout
 from .source_tree import IGNORED_DIRS, IGNORED_FILES, snapshot, task_context_digest
 
 REWARD = Metric("reward")
@@ -52,8 +56,14 @@ _ARTIFACTS = PurePosixPath("/logs/artifacts")
 CASE_VARIABLE = "ARI_CASE"
 _SYSTEM = {"proc", "sys", "dev", "etc", "tests", "logs", "tmp"}
 _LOG_LIMIT = 1_000_000
+_RESOURCES = ("memory_mb", "storage_mb", "gpus", "gpu_types")  # of [environment], for a sandbox
 # Harbor test scripts are bash; a minimal grader image may have only sh.
 _RUN_SCRIPT = 'if command -v bash >/dev/null 2>&1; then exec bash "$0"; else exec sh "$0"; fi'
+
+
+def _cpu_limit(sandbox) -> float:
+    """The most CPUs a container can have: this machine's, or no limit known here for a sandbox."""
+    return float(os.cpu_count() or 1) if sandbox is None else math.inf
 
 
 def _container_path(value, label: str) -> PurePosixPath:
@@ -169,7 +179,8 @@ class HarborGraderEvaluator:
                  capabilities="docker-default", network: bool = False, feedback_log: bool = False,
                  feedback_artifacts: bool = False, seed: Path | None = None,
                  task_image: str | None = None, grader_image: str | None = None,
-                 timeout: float | None = None, cpus: float | None = None):
+                 timeout: float | None = None, cpus: float | None = None, sandbox=None):
+        self.sandbox = sandbox
         self.task = Path(task).resolve()
         manifest = self.task / "task.toml"
         if not manifest.is_file():
@@ -201,7 +212,10 @@ class HarborGraderEvaluator:
         if task_image is not None and not _PINNED.fullmatch(str(task_image)):
             raise ValueError("task_image must be an image ID or digest (sha256:...)")
         self.task_image = task_image
-        requested, host = float(self.environment.get("cpus", 1)), float(os.cpu_count() or 1)
+        for name in (grader_image, task_image, self.grader):
+            if sandbox is not None and name is not None:
+                sandbox.require_image(name, "A grader")
+        requested, host = float(self.environment.get("cpus", 1)), _cpu_limit(sandbox)
         if cpus is None:
             if requested > host:
                 raise ValueError(
@@ -221,6 +235,8 @@ class HarborGraderEvaluator:
                              "at most 86400 seconds")
         self.capabilities = DOCKER_DEFAULT if capabilities == "docker-default" else (
             () if isinstance(capabilities, str) else tuple(capabilities))
+        if sandbox is not None and capabilities != "docker-default":
+            raise ValueError("capabilities apply to local Docker only: a sandbox's provider decides them")
         if isinstance(capabilities, str) and capabilities != "docker-default":
             raise ValueError('capabilities is a list of Linux capability names, or "docker-default"')
         if any(not isinstance(name, str) or not re.fullmatch(r"[A-Z_]+", name) for name in self.capabilities):
@@ -277,6 +293,7 @@ class HarborGraderEvaluator:
             "rewards": None if self.rewards is None else {m.name: key for m, key in self.rewards.items()},
             "capabilities": self.capabilities, "network": self.network, "feedback_log": self.feedback_log,
             "feedback_artifacts": self.feedback_artifacts,
+            **({"sandbox": asdict(self.sandbox)} if self.sandbox is not None else {}),
         }
 
     @property
@@ -284,16 +301,22 @@ class HarborGraderEvaluator:
         return (REWARD,) if self.rewards is None else tuple(self.rewards)
 
     def image(self) -> str:
-        """The grader image, built on first use and recorded so that every evaluation uses the same one."""
+        """The grader image, built on first use and recorded so that every evaluation uses the same one.
+
+        In a sandbox the provider builds it, so this names the build context by its digest instead.
+        """
         if self.record.is_file():
             saved = json.loads(self.record.read_text())
             if saved.get("definition") != self.definition:
                 raise ValueError(f"{self.record} records a different grader; use a fresh output")
-            if not _image_present(saved["image"]):
+            if self.sandbox is None and not _image_present(saved["image"]):
                 raise ValueError(f"The grader image {saved['image']} is no longer available; "
                                  "load it again (docker load) or use a fresh output")
             return saved["image"]
-        image, built = _resolve(self.prebuilt, None) if self.prebuilt else _resolve(self.grader, self.context)
+        if self.sandbox is not None:
+            image, built = self.prebuilt or self.grader or "context:" + task_context_digest(self.context), False
+        else:
+            image, built = _resolve(self.prebuilt, None) if self.prebuilt else _resolve(self.grader, self.context)
         write_json(self.record, {"definition": self.definition, "image": image, "built": built})
         return image
 
@@ -328,12 +351,14 @@ class HarborGraderEvaluator:
         this a different task. Called before the baseline, and again before
         each evaluation, where it costs nothing once the check is recorded.
         """
-        self._sweep()
+        if self.sandbox is None:
+            self._sweep()
         image = self.image()
         saved = json.loads(self.record.read_text())
         if self.separate_grader and not saved.get("scripts_checked"):
-            missing = [path.as_posix() for path in self.scripts.values()
-                       if not _has_file(image, path, label=self.label)]
+            missing = [path.as_posix() for path in self.scripts.values() if not (
+                _has_file(image, path, label=self.label) if self.sandbox is None else self.sandbox.run(
+                    f"test -f {shlex.quote(path.as_posix())}", **self._source()).return_code == 0)]
             if missing:
                 raise ValueError(f"The grader image has no {', '.join(missing)}. A separate grader image is used "
                                  "as it is, so name the scripts by their paths inside it")
@@ -344,14 +369,21 @@ class HarborGraderEvaluator:
         expected = _file_digests(self.seed)
         if saved.get("seed") == digest(expected):
             return
-        if self.task_image is not None:
+        if self.sandbox is not None:
+            pinned, context = (self.task_image, None) if self.task_image is not None else (
+                _main_image(self.task, self.environment) if self.separate_grader else
+                (self.prebuilt or self.grader, self.context))
+            main = pinned or "context:" + task_context_digest(context)
+        elif self.task_image is not None:
             main = self.task_image
         elif self.separate_grader:
             main = _resolve(*_main_image(self.task, self.environment))[0]
         else:
             main = image
         with tempfile.TemporaryDirectory(prefix="ari-shipped-") as scratch:
-            found = shipped(main, self.deliverable, Path(scratch) / "shipped", label=self.label)
+            target = Path(scratch) / "shipped"
+            found = (shipped(main, self.deliverable, target, label=self.label) if self.sandbox is None
+                     else _shipped_in_sandbox(self.sandbox, pinned, context, self.deliverable, target))
             differences = _differences(_file_digests(found) if found else {}, expected)
         if differences:
             shown = "; ".join(differences[:8]) + (f"; and {len(differences) - 8} more" if len(differences) > 8 else "")
@@ -366,6 +398,8 @@ class HarborGraderEvaluator:
 
         The script's output, reward file and artifacts are saved under ``evidence``.
         """
+        if self.sandbox is not None:
+            return self._grade_in_sandbox(candidate, script, evidence, case)
         image = self.image()
         name = "ari-grader-" + uuid4().hex[:12]
         command = [
@@ -407,6 +441,35 @@ class HarborGraderEvaluator:
             return rewards
         finally:
             subprocess.run(["docker", "rm", "--force", "--volumes", name], capture_output=True)
+
+    def _source(self) -> dict:
+        """What a sandbox starts the grader from: a pinned image, or the directory to build."""
+        image = self.prebuilt or self.grader
+        return {"image": image} if image is not None else {"build": self.context}
+
+    def _grade_in_sandbox(self, candidate: Path, script: str, evidence: Path, case: str) -> dict:
+        evidence.mkdir(parents=True, exist_ok=True)
+        logs, artifacts = evidence / "verifier", evidence / "artifacts"
+        upload = {Path(candidate).resolve(): self.deliverable.as_posix()}
+        if self.mount_tests:
+            upload[self.task / "tests"] = _TESTS.as_posix()
+        resources = {name: self.environment[name] for name in _RESOURCES if name in self.environment}
+        try:
+            result = self.sandbox.run(
+                shlex.join(["sh", "-c", _RUN_SCRIPT, self.scripts[script].as_posix()]), **self._source(),
+                upload=upload, download={_LOGS.as_posix(): logs, _ARTIFACTS.as_posix(): artifacts},
+                directories=(_LOGS, _ARTIFACTS), env={CASE_VARIABLE: case, **self.env}, network=self.network,
+                resources={**resources, "cpus": self.cpus}, timeout=self.timeout)
+        except SandboxTimeout as exc:
+            raise RuntimeError(f"The {script} grader script ran past {self.timeout} seconds") from exc
+        (evidence / "output.txt").write_bytes((result.stdout + result.stderr).encode()[-_LOG_LIMIT:])
+        for target in (logs, artifacts):
+            _regular_files_only(target)
+        rewards = _rewards(logs)
+        if rewards is None:
+            raise RuntimeError(f"The {script} grader script exited {result.return_code} and wrote no "
+                               f"reward.txt or reward.json under {_LOGS}")
+        return rewards
 
     def __call__(self, candidate, context):
         self.prepare()
@@ -508,6 +571,15 @@ def shipped(image: str, path: PurePosixPath, destination: Path, *, label: str | 
     return destination
 
 
+def _shipped_in_sandbox(sandbox, image, build, path: PurePosixPath, destination: Path) -> Path | None:
+    """``shipped``, read from a container that a sandbox starts."""
+    sandbox.run("true", image=image, build=build, download={path.as_posix(): destination})
+    if not destination.is_dir():
+        return None
+    _regular_files_only(destination)
+    return destination
+
+
 def _has_file(image: str, path: PurePosixPath, *, label: str | None = None) -> bool:
     """Whether ``image`` holds a regular file at ``path``. The image is never run."""
     with tempfile.TemporaryDirectory(prefix="ari-probe-") as scratch:
@@ -521,24 +593,31 @@ def _has_file(image: str, path: PurePosixPath, *, label: str | None = None) -> b
         return copied.returncode == 0 and (Path(scratch) / "file").is_file()
 
 
-def extract_seed(task: Path, deliverable: str, destination: Path, image: str | None = None) -> dict:
+def extract_seed(task: Path, deliverable: str, destination: Path, image: str | None = None,
+                 sandbox=None) -> dict:
     """Write the starting deliverable a Harbor task's image ships at ``deliverable`` into ``destination``.
 
     This is the import step for a task whose starter exists only in its image,
     for example because the Dockerfile generates it. The image is built from
     ``environment/``, or the pinned ``docker_image`` is used; ``image``, an
     image pinned by digest, is read instead. ``destination`` must not exist yet.
+    With a ``sandbox`` the image is built and read there, not by local Docker.
     """
     task, destination = Path(task).resolve(), Path(destination)
     if destination.exists():
         raise ValueError(f"{destination} already exists; name a new directory")
     environment = tomllib.loads((task / "task.toml").read_text(encoding="utf-8")).get("environment") or {}
+    build = None
     if image is None:
-        image, _ = _resolve(*_main_image(task, environment))
+        image, build = _main_image(task, environment)
+        if sandbox is None:
+            image, build = _resolve(image, build)[0], None
     elif not _PINNED.fullmatch(str(image)):
         raise ValueError("--image must be an image ID or digest (sha256:...)")
     with tempfile.TemporaryDirectory(prefix="ari-shipped-") as scratch:
-        found = shipped(image, _container_path(deliverable, "deliverable"), Path(scratch) / "shipped")
+        path, target = _container_path(deliverable, "deliverable"), Path(scratch) / "shipped"
+        found = shipped(image, path, target) if sandbox is None else _shipped_in_sandbox(
+            sandbox, image, build, path, target)
         destination.parent.mkdir(parents=True, exist_ok=True)
         if found is None:
             destination.mkdir()
@@ -594,7 +673,7 @@ def _image_present(image: str) -> bool:
 
 
 def researcher_environment(task: Path, destination: Path, *, private=(), image: str | None = None,
-                           allowed_hosts=(), cpus: float | None = None) -> Path:
+                           allowed_hosts=(), cpus: float | None = None, sandbox=None) -> Path:
     """Write a Harbor environment for the researcher: the task's main container and nothing of its grader.
 
     The copy holds ``task.toml`` with only the ``[environment]`` table and the
@@ -610,7 +689,8 @@ def researcher_environment(task: Path, destination: Path, *, private=(), image: 
     Dockerfile: the task's image with what an agent needs added to it.
 
     A task that asks for more CPUs than this machine has is refused, as for its
-    grader, unless ``cpus`` gives the number to use instead.
+    grader, unless ``cpus`` gives the number to use instead. A ``sandbox`` has its
+    provider's limits, not this machine's.
 
     The task's ``[agent]`` network policy is kept, so the agents can reach what
     an agent under ``harbor run`` can, and only while they run. Hosts that
@@ -629,7 +709,7 @@ def researcher_environment(task: Path, destination: Path, *, private=(), image: 
     agent = _agent_policy(task, manifest.get("agent") or {}, list(allowed_hosts))
     for name in ("workdir", "skills_dir", "mcp_servers"):  # ARI sets the first two and replaces the submit tool
         table.pop(name, None)
-    requested, host = float(table.get("cpus", 1)), float(os.cpu_count() or 1)
+    requested, host = float(table.get("cpus", 1)), _cpu_limit(sandbox)
     if cpus is not None:
         if type(cpus) not in (int, float) or not 0 < cpus <= host:
             raise ValueError(f"[task] cpus must be positive and at most this machine's {host:g} CPUs")

@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from .coding_agent import native_agent_cost
 from .persistence import sha256_file, write_json
+from .research import DuplicateCandidateError
 from .source_tree import snapshot, task_context_digest
 
 RESEARCHER_PROTOCOL = Template(Path(__file__).with_name("researcher-protocol.md").read_text())
@@ -139,9 +140,13 @@ class SubmissionRecorder:
         ):
             raise ValueError("Record a nonempty hypothesis and mechanism")
         self.attempts += 1
-        result = self.research.dispatch_record_candidate(
-            session_id, {**arguments, "parent_id": self.parent_id, "total_repeats": self.repeats}
-        )
+        try:
+            result = self.research.dispatch_record_candidate(
+                session_id, {**arguments, "parent_id": self.parent_id, "total_repeats": self.repeats}
+            )
+        except DuplicateCandidateError:
+            self.attempts -= 1  # nothing was saved, so the researcher may edit and submit again
+            raise
         entry = {"candidate_id": result.get("candidate_id"), "parent_id": self.parent_id, "next_parent_id": None}
         self.submissions.append(entry)
         if self.refresh is not None:

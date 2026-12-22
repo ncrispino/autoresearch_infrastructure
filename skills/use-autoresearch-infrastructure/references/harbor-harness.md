@@ -35,6 +35,7 @@ The other two functions work the same way in these respects:
   run if they change.
 
 Both need Docker and the package's `harbor` extra, which installs Harbor 0.24.0.
+`harbor_harness` cannot use a `[sandbox]` yet; the other base tasks can.
 
 ## Improve a Harbor task's deliverable
 

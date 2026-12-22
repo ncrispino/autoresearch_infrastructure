@@ -48,6 +48,7 @@ def main(argv=None):
     command.add_argument("--deliverable", required=True, help="The container path of the deliverable, such as /app/output")
     command.add_argument("--output", type=Path, required=True, help="A new directory to write the files into")
     command.add_argument("--image", help="An image ID to read instead of building the task's image")
+    command.add_argument("--config", type=Path, help="Run settings whose [sandbox] to use instead of local Docker")
     summary = ("Show how a task's instruction.md became the researcher's instructions, part by part, from its "
                "split. Starts nothing.")
     command = commands.add_parser("instructions", help=summary, description=summary)
@@ -63,9 +64,12 @@ def main(argv=None):
         return _instructions(args)
     if args.command == "extract-seed":
         from .harbor_deliverable import extract_seed
+        from .task import RunSettings
 
         try:
-            result = extract_seed(args.harbor_task, args.deliverable, args.output, image=args.image)
+            sandbox = RunSettings.load(args.config).sandbox if args.config else None
+            result = extract_seed(args.harbor_task, args.deliverable, args.output, image=args.image,
+                                  sandbox=sandbox)
         except (ValueError, RuntimeError, OSError) as error:
             print(f"ari extract-seed: {type(error).__name__}: {error}", file=sys.stderr)
             return 2

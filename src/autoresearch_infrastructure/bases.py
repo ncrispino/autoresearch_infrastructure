@@ -186,7 +186,7 @@ def harbor_deliverable(
         rewards=rewards, capabilities=capabilities, network=network, feedback_log=feedback_log,
         feedback_artifacts=feedback_artifacts, seed=run.directory / seed if check_seed else None,
         task_image=run.settings.task.get("image"), grader_image=run.settings.task.get("grader_image"),
-        timeout=timeout, cpus=run.settings.task.get("cpus"),
+        timeout=timeout, cpus=run.settings.task.get("cpus"), sandbox=run.settings.sandbox,
     )
     elsewhere = deliverable.rstrip("/") != _CANDIDATE
     harbor = None
@@ -195,7 +195,8 @@ def harbor_deliverable(
         harbor = deliverables.researcher_environment(task, state / "researcher-environment", private=hidden,
                                                      image=run.settings.task.get("image"),
                                                      allowed_hosts=run.settings.task.get("allowed_hosts", ()),
-                                                     cpus=run.settings.task.get("cpus"))
+                                                     cpus=run.settings.task.get("cpus"),
+                                                     sandbox=run.settings.sandbox)
     limit = _task_time_limit(task)
     notes = _ari_notes(run, deliverable, elsewhere, harbor, limit, split=split is not None,
                        panel=len(tuple(cases)) * run.settings.repeats)
@@ -284,7 +285,10 @@ def _ari_notes(run: Run, deliverable: str, elsewhere: bool, harbor: Path | None,
         notes["ari_container"] = (
             "You work in the task's main container, so its other paths are as the text above says. "
             + (f"Only `{deliverable}`, `/workspace` and `/tmp` are writable." if elsewhere
-               else "Only `/workspace` and `/tmp` are writable."))
+               else "Only `/workspace` and `/tmp` are writable.") if run.settings.sandbox is None else
+            "You work in a copy of the task's main container, so its other paths are as the text above says. Only "
+            + (f"`{deliverable}` and `/workspace` are" if elsewhere else "`/workspace` is")
+            + " kept when the session ends.")
     if researcher:
         seconds = run.settings.researcher.get("override_timeout_sec") or limit or 600
         limits = run.settings.limits
@@ -375,11 +379,12 @@ def harbor_task_files(
         ledger=run.starts(solver_trial=run.settings.limits.max_evaluations),
         editable=None if editable is None else {name: list(editable) for name in tasks},
         metrics=rewards,
+        sandbox=run.settings.sandbox,
     )
     return Task(
         seed=evaluator.seed(run.output / "seed"),
         instructions=instructions,
-        objective=objective or SUCCESS_RATE,
+        objective=objective or Objective(SUCCESS_RATE, score_ceiling=1.0),
         evaluator=evaluator,
         validity=validity,
         cases=tuple(tasks),
@@ -417,6 +422,8 @@ def harbor_harness(
     from .programs.package import program_manifest
     from .providers import provider_for
 
+    if run.settings.sandbox is not None:
+        raise ValueError("harbor_harness runs its solver sessions with local Docker, so it cannot use [sandbox] yet")
     solver = _solver(run, 'harness = "codex", provider = "openrouter", model = "..."')
     unknown = set(solver) - {"harness", "provider", "model", "timeout_seconds", "max_sessions"}
     if unknown or not {"harness", "provider", "model"} <= set(solver):
@@ -438,7 +445,8 @@ def harbor_harness(
     return Task(
         seed=run.directory / seed,
         instructions=researcher_goal(sessions=sessions, advice=advice),
-        objective=Objective(SUCCESS_RATE, description="Complete the Harbor tasks more reliably"),
+        objective=Objective(SUCCESS_RATE, description="Complete the Harbor tasks more reliably",
+                            score_ceiling=1.0),
         evaluator=evaluator,
         validity=_ProgramValidity(program_manifest(run.directory / seed)["id"], validity),
         cases=tuple(harbor_tasks),

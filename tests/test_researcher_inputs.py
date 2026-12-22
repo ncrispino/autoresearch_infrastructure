@@ -476,10 +476,10 @@ def test_compose_cannot_loosen_isolation_or_hide_an_image(tmp_path, compose, mes
         harbor_environment.load(harbor_task(tmp_path, compose=compose))
 
 
-def test_providers_other_than_local_docker_are_refused(tmp_path):
+def test_an_environment_that_asks_for_a_tpu_is_refused(tmp_path):
     from autoresearch_infrastructure import harbor_environment
 
-    with pytest.raises(ValueError, match="local Docker"):
+    with pytest.raises(ValueError, match="cannot provide .*tpu"):
         harbor_environment.load(harbor_task(tmp_path, table='[environment.tpu]\ntype = "v5e"\ntopology = "2x2"\n'))
 
 
@@ -606,3 +606,19 @@ def test_an_unlimited_session_is_told_it_continues_without_a_null_count():
     reply = elsewhere.dispatch_record_candidate("research", {
         "candidate": "workspace", "proposal": {"hypothesis": "h", "mechanism": "m"}})
     assert "/app/output/ now holds" in reply["next"]["note"] and "/workspace" not in reply["next"]["note"]
+
+
+def test_a_continuing_session_is_told_to_stop_at_the_best_possible_score(example, monkeypatch):
+    sessions = session_agent(monkeypatch, [[4, 10, 99]])
+    directory = example.make('memory=ari.Memory(conversations="all", conversation_mode="continue"),',
+                             settings=limits(6))
+    task = directory / "task.py"
+    task.write_text(task.read_text().replace("objective=ERROR", "objective=ari.Objective(ERROR, "
+                                             "score_ceiling=10)").replace('"error", "min"', '"error"')
+                    .replace("abs(10 - ", "(0 + "))
+    summary, opened = run(directory, example.output)
+    assert summary["stopped"] == "best possible score reached" and len(sessions) == 1
+    assert [reply["next"] is None for reply in sessions[0]["replies"]] == [False, True]
+    assert sessions[0]["replies"][-1]["stopped"] == "best possible score reached"
+    assert "The best possible score is 10." in sessions[0]["prompt"]
+    assert summary["selected"] == "candidate-0003"

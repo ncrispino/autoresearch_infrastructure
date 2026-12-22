@@ -4,6 +4,7 @@ import copy
 import importlib.metadata
 import json
 import tomllib
+from dataclasses import asdict
 from pathlib import Path
 
 from .api import code_identity
@@ -156,7 +157,8 @@ class LLMValidity:
     reviews across several outputs. Creating an instance never starts a model.
 
     The reviewer runs in ``image``, or in ``environment``, a prepared Harbor
-    environment; never in the researcher's.
+    environment; never in the researcher's. ``sandbox`` is a ``Sandbox`` to run
+    it in instead of local Docker.
 
     ``precheck`` is an optional deterministic ``(candidate, context) -> Validity``
     function that runs first. The reviewer sees only candidates that pass it, so
@@ -173,7 +175,7 @@ class LLMValidity:
     def __init__(
         self, criteria: dict[str, str] | Path, *, agent, image: str | None = None, environment=None,
         max_reviews: int | None = None, ledger: StartLedger | None = None,
-        context: dict | None = None, precheck=None, verdict_retries: int | None = None,
+        context: dict | None = None, precheck=None, verdict_retries: int | None = None, sandbox=None,
     ):
         if precheck is not None and not callable(precheck):
             raise ValueError("precheck must be a function of (candidate, context)")
@@ -185,6 +187,9 @@ class LLMValidity:
             raise ValueError("A reviewer runs in either an image or a Harbor environment")
         self.image = immutable_image(image, "LLM validity") if image is not None else None
         self.environment = environment
+        self.sandbox = sandbox
+        if sandbox is not None and self.image is not None:
+            sandbox.require_image(self.image, "A reviewer")
         if ledger is not None and max_reviews is not None:
             raise ValueError("Use either a shared ledger or max_reviews, not both")
         if ledger is not None and (not isinstance(ledger, StartLedger) or "reviewer" not in ledger.limits):
@@ -220,6 +225,7 @@ class LLMValidity:
             "environment": self.environment.identity if self.environment is not None else None,
             "baseline_hash": self.baseline_hash,
             "precheck": code_identity(self.precheck) if self.precheck else None,
+            **({"sandbox": asdict(self.sandbox)} if self.sandbox is not None else {}),
         }
 
     def for_output(self, output: Path, *, baseline: Path, baseline_hash: str):
@@ -287,7 +293,7 @@ class LLMValidity:
                         context.directory / "assignment.json": "/review/assignment.json",
                         context.directory / "verdict-template.json": "/review/verdict-template.json",
                     },
-                    jobs_root=self._output / "harbor-jobs",
+                    jobs_root=self._output / "harbor-jobs", sandbox=self.sandbox,
                 )
                 cost = trial.agent_result.cost_usd if trial.agent_result else None
                 if trial.exception_info is not None:

@@ -4,6 +4,8 @@ import pytest
 
 from autoresearch_infrastructure import Evaluation, Limits, Metric, Objective, Research, Validity
 from autoresearch_infrastructure.persistence import write_json
+from autoresearch_infrastructure.research import DuplicateCandidateError
+from autoresearch_infrastructure.search import SubmissionRecorder
 from autoresearch_infrastructure.viewer import build_index, write_html_preview
 
 QUALITY = Metric("quality")
@@ -478,3 +480,40 @@ def test_validity_retries_preserve_previous_verdict_and_do_not_reset_budget(tmp_
     root = research._candidate_dir("research", result["candidate_id"]) / "validity" / research.contract_hash
     assert (root / "attempt-0001/accepted-verdict.json").is_file()
     assert (root / "attempt-0002/accepted-verdict.json").is_file()
+
+
+def test_duplicate_submission_keeps_budget_and_allows_same_start_correction(tmp_path):
+    research = make(tmp_path)
+    baseline = research.record_candidate(total_repeats=2)
+    assert baseline["candidate_id"] == "candidate-0001"
+    assert research.state["solver_trial_starts"] == 2
+
+    with pytest.raises(DuplicateCandidateError, match="identical to candidate-0001"):
+        research.record_candidate(total_repeats=2)
+    assert research.proposals == 1
+    assert research.state["solver_trial_starts"] == 2
+
+    recorder = SubmissionRecorder(research, baseline["candidate_id"], 2)
+    proposal = {"hypothesis": "Better quality", "mechanism": "Change the number"}
+    arguments = {"candidate": "workspace", "proposal": proposal}
+    with pytest.raises(DuplicateCandidateError, match="candidate-0001"):
+        recorder.dispatch_record_candidate("research", arguments)
+    assert recorder.attempts == 0
+    assert research.proposals == 1
+    (research.workspace / "number").write_text("2")
+    changed = recorder.dispatch_record_candidate("research", arguments)
+    assert recorder.attempts == 1
+    assert changed["candidate_id"] == "candidate-0002"
+    assert research.proposals == 2
+    assert research.state["solver_trial_starts"] == 4
+
+    research.reset_workspace(baseline["candidate_id"])
+    with pytest.raises(DuplicateCandidateError, match="candidate-0001"):
+        research.record_candidate(total_repeats=2)
+    assert research.proposals == 2
+    assert research.record_candidate(baseline["candidate_id"], total_repeats=2)[
+        "candidate_id"] == baseline["candidate_id"]
+    assert research.state["solver_trial_starts"] == 4
+    # Re-evaluating another run's candidates must keep its IDs, even when two hold the same files.
+    research.reset_workspace(baseline["candidate_id"])
+    assert research.record_candidate(total_repeats=2, allow_duplicate=True)["candidate_id"] == "candidate-0003"

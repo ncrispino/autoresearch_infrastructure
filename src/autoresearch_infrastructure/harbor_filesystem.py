@@ -13,10 +13,11 @@ import os
 import re
 import tempfile
 from contextlib import ExitStack
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
-from . import mcp_proxy
+from . import mcp_proxy, sandbox_agent
 from .persistence import write_json
 from .tool_server import CandidateToolServer
 from .traces import capture_atif
@@ -131,9 +132,43 @@ def _codex_server(agent, server) -> bool:
     return True
 
 
+_SOCKET = "/run/autoresearch/controller.sock"
+_PROXY = "/opt/autoresearch/mcp_proxy.py"
+
+
+def _isolation(task: Path, recorder) -> Path:
+    """Write the compose overlay that locks down a local container."""
+    environment = {"HOME": "/tmp"}
+    if recorder is not None:
+        environment["AUTORESEARCH_SOCKET"] = _SOCKET
+    isolation = task / "environment/isolation.json"
+    write_json(isolation, {"services": {"main": {
+        "user": f"{os.getuid()}:{os.getgid()}",
+        "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
+        "pids_limit": 512, "init": True, "environment": environment,
+        "tmpfs": ["/tmp:rw,nosuid,size=1g,mode=1777", "/installed-agent:rw,nosuid,size=128m,mode=1777"],
+    }}})
+    return isolation
+
+
+def _sandboxed(sandbox, stack: ExitStack, mounts: list[dict], recorder, candidate_at):
+    """The environment of a remote session that uploads what a local one mounts, and the session itself."""
+    pairs = [(Path(mount["source"]), mount["target"], mount.get("read_only", False)) for mount in mounts]
+    inputs = [(source, target) for source, target, read_only in pairs if read_only]
+    outputs = [(source, target) for source, target, read_only in pairs if not read_only]
+    candidate = None
+    if recorder is not None:
+        inputs.append((Path(mcp_proxy.__file__).resolve(), _PROXY))
+        candidate = outputs[-1] if candidate_at is not None else (
+            outputs[0][0] / "candidate", "/workspace/candidate")
+    session = stack.enter_context(sandbox_agent.AgentSession(
+        inputs=inputs, outputs=outputs, candidate=candidate, recorder=recorder))
+    return session.harbor_config(sandbox), session
+
+
 def run_filesystem_agent(
     *, agent, image, instruction, readonly, workspace, evidence, jobs_root,
-    recorder=None, role="validity", environment=None, candidate_at=None,
+    recorder=None, role="validity", environment=None, candidate_at=None, sandbox=None,
 ):
     """Run the agent once and return Harbor's trial result.
 
@@ -150,12 +185,19 @@ def run_filesystem_agent(
     settings, prepared image and services replace the plain ``image``
     container, and its ``[agent]`` network policy applies while the agent
     runs. ARI's working directory, skills directory and isolation overlay
-    still apply. Every job runs on local Docker and is deleted with its volumes
-    when it ends, so only the mounted workspace outlives a start.
+    still apply. Every container is deleted with its volumes when its job
+    ends, so only the workspace outlives a start.
 
     ``candidate_at`` mounts the workspace's ``candidate`` directory,
     read-write, at that container path instead. ``/workspace`` is then the
     workspace's ``scratch`` directory, so the candidate is at one path only.
+
+    ``sandbox`` is a ``Sandbox`` to run in instead of local Docker. The same
+    paths then hold uploaded copies: the workspace is downloaded when the agent
+    ends, and a submission passes through files instead of a socket. The
+    provider's own isolation replaces the overlay, so the agent may be root
+    with a writable root filesystem, and a read-only input is a copy it can
+    edit without any effect on the original.
     """
     from harbor.agents.factory import AgentFactory
     from harbor.job import Job
@@ -182,7 +224,7 @@ def run_filesystem_agent(
     if environment is not None:
         from .harbor_environment import runtime
 
-        settings = runtime(environment, task / "environment")  # the prepared image, never a rebuild
+        settings = runtime(environment, task / "environment", sandbox)  # the prepared image, never a rebuild
     else:
         settings = {"docker_image": image, "cpus": 1, "memory_mb": 4096}
         (task / "environment").mkdir(parents=True)
@@ -191,16 +233,6 @@ def run_filesystem_agent(
         environment={**settings, "workdir": "/workspace", "skills_dir": "/tmp/harbor-skills"},
         agent=agent_network,
     ).model_dump_toml(), encoding="utf-8")
-    isolation = task / "environment/isolation.json"
-    environment = {"HOME": "/tmp"}
-    if recorder is not None:
-        environment["AUTORESEARCH_SOCKET"] = "/run/autoresearch/controller.sock"
-    write_json(isolation, {"services": {"main": {
-        "user": f"{os.getuid()}:{os.getgid()}",
-        "read_only": True, "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
-        "pids_limit": 512, "init": True, "environment": environment,
-        "tmpfs": ["/tmp:rw,nosuid,size=1g,mode=1777", "/installed-agent:rw,nosuid,size=128m,mode=1777"],
-    }}})
     mounts = []
     for source, target in readonly.items():
         if target in {"/", "/workspace", "/run/autoresearch", "/opt/autoresearch/mcp_proxy.py"}:
@@ -217,29 +249,35 @@ def run_filesystem_agent(
         mounts.append({"type": "bind", "source": str((workspace / "candidate").resolve()),
                        "target": candidate_mount(candidate_at)})
     with ExitStack() as stack:
-        if recorder is not None:
+        session = None
+        if sandbox is not None:
+            where, session = _sandboxed(sandbox, stack, mounts, recorder, candidate_at)
+        else:
+            where = EnvironmentConfig(type="docker", delete=True, mounts=mounts,
+                                      extra_docker_compose=[_isolation(task, recorder)])
+        if recorder is not None and sandbox is None:
             socket_dir = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ari-agent-socket-")))
             socket_path = socket_dir / "controller.sock"
             stack.enter_context(CandidateToolServer(recorder, "research", socket_path))
-            mounts.extend([
+            where.mounts = mounts + [
                 {"type": "bind", "source": str(socket_dir), "target": "/run/autoresearch", "read_only": True},
                 {"type": "bind", "source": str(Path(mcp_proxy.__file__).resolve()),
-                 "target": "/opt/autoresearch/mcp_proxy.py", "read_only": True},
-            ])
-            # `env` sets the socket path for the proxy using only Harbor's own
+                 "target": _PROXY, "read_only": True},
+            ]
+        if recorder is not None:
+            # `env` sets the socket or request path for the proxy using only Harbor's own
             # command-and-arguments form, which every agent already understands.
             server = MCPServerConfig(
                 name="autoresearch", transport="stdio", command="env",
-                args=["AUTORESEARCH_SOCKET=/run/autoresearch/controller.sock", "python",
-                      "/opt/autoresearch/mcp_proxy.py"],
+                args=[f"AUTORESEARCH_SOCKET={_SOCKET}" if sandbox is None
+                      else f"AUTORESEARCH_REQUESTS={sandbox_agent.REQUESTS}", "python", _PROXY],
             )
             if not _codex_server(agent, server):
                 agent.mcp_servers.append(server)
         config = JobConfig(
             job_name=role + "-" + uuid4().hex, jobs_dir=jobs_root,
             agents=[agent], tasks=[TaskConfig(path=task)],
-            environment=EnvironmentConfig(type="docker", delete=True, mounts=mounts,
-                                          extra_docker_compose=[isolation]),
+            environment=where,
             verifier=VerifierConfig(disable=True), n_attempts=1, n_concurrent_trials=1,
             retry=RetryConfig(max_retries=0), quiet=True,
         )
@@ -253,6 +291,10 @@ def run_filesystem_agent(
             result = asyncio.run(execute())
         finally:
             _save_native_trajectory(jobs_root, config.job_name, evidence)
+            if session is not None:
+                write_json(evidence / "sandbox.json", {
+                    "sandbox": asdict(sandbox), "connection_errors": session.errors,
+                    "not_downloaded": session.left_out})
         if len(result.trial_results) != 1:
             raise RuntimeError("Filesystem agent must produce exactly one Harbor trial")
         return result.trial_results[0]

@@ -9,6 +9,7 @@ import pytest
 import autoresearch_infrastructure as ari
 from autoresearch_infrastructure import launch
 from autoresearch_infrastructure.persistence import write_json
+from autoresearch_infrastructure.research import DuplicateCandidateError
 
 pytest.importorskip("harbor")
 
@@ -452,3 +453,82 @@ def test_an_objective_or_environment_edit_reaches_the_reviewer_and_changes_its_i
     assert before.context != after.context and edit[1].split('"')[1][:20] in json.dumps(after.context)
     assert before.identity != after.identity
     assert first.research.contract_hash != second.research.contract_hash
+
+
+MAX_TASK = (TASK
+    .replace('ERROR = ari.Metric("error", "min")', 'ERROR = ari.Metric("success")')
+    .replace('abs(10 - json.loads((candidate / "value.json").read_text()))',
+             '1 if json.loads((candidate / "value.json").read_text()) == 10 or context.repeat == 1 else 0')
+    .replace('objective=ERROR,', 'objective=ari.Objective(ERROR, score_ceiling=1.0),'))
+
+
+def test_research_stops_at_a_score_ceiling_only_after_all_required_repeats(example, monkeypatch):
+    (example.directory / "task.py").write_text(MAX_TASK)
+    prompts = fake_researcher(monkeypatch, [5, 10, 9])
+    settings = example.settings(
+        f"reviewer = false\n[limits]\ncandidates = 4\nevaluations = 12\nrepeats = 3\n[researcher]\n{AGENT}"
+    )
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+        assert summary["stopped"] == "best possible score reached"
+        assert [row["score"] for row in summary["candidates"]] == [1 / 3, 1 / 3, 1]
+        assert summary["selected"] == "candidate-0003"
+        assert summary["budget"]["evaluations"]["used"] == 9
+        assert summary["starts"] == {"researcher": 2}
+        assert len(prompts) == 2
+        resumed = launch.run_researchers(run)
+        assert resumed["stopped"] == "best possible score reached"
+        assert resumed["starts"] == {"researcher": 2} and resumed["proposals"] == []
+
+
+def test_a_perfect_baseline_uses_no_researcher_start(example, monkeypatch):
+    (example.directory / "task.py").write_text(MAX_TASK)
+    (example.directory / "seed/value.json").write_text("10")
+    prompts = fake_researcher(monkeypatch, [5])
+    settings = example.settings(
+        f"reviewer = false\n[limits]\ncandidates = 3\nevaluations = 9\nrepeats = 3\n[researcher]\n{AGENT}"
+    )
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert summary["stopped"] == "best possible score reached"
+    assert summary["selected"] == "candidate-0001"
+    assert summary["budget"]["evaluations"]["used"] == 3
+    assert summary["starts"] == {"researcher": 0} and prompts == []
+
+
+def test_an_ineligible_ceiling_score_does_not_stop_research(example, monkeypatch):
+    (example.directory / "task.py").write_text(MAX_TASK.replace(
+        'ari.Metric("success")', 'ari.Metric("success", maximum=0.5, bounds_scope="mean")'))
+    prompts = fake_researcher(monkeypatch, [10, 5])
+    settings = example.settings(
+        f"reviewer = false\n[limits]\ncandidates = 3\nevaluations = 9\nrepeats = 3\n[researcher]\n{AGENT}"
+    )
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert summary["stopped"] == "researcher starts used"
+    assert summary["candidates"][1]["score"] == 1
+    assert summary["selected"] == "candidate-0001"
+    assert summary["starts"] == {"researcher": 2} and len(prompts) == 2
+
+
+def test_recording_unchanged_files_finishes_an_unfinished_candidate_and_otherwise_refuses(example):
+    broken = example.directory / "broken"
+    broken.touch()
+    (example.directory / "task.py").write_text(TASK.replace(
+        "def evaluate(candidate, context):\n",
+        "def evaluate(candidate, context):\n    if (Path(__file__).parent / 'broken').exists():\n"
+        "        raise RuntimeError('grader is down')\n"))
+    settings = example.settings("reviewer = false\n[limits]\ncandidates = 3\nevaluations = 3\n")
+    run = launch.open_run(example.directory, settings, example.output, None)
+    with run.research:
+        assert launch.record_workspace(run)["status"] == "not_measured"
+        broken.unlink()
+        summary = launch.record_workspace(run)
+        assert summary["status"] == "recorded" and summary["recorded"] == "candidate-0001"
+        with pytest.raises(DuplicateCandidateError, match="identical to candidate-0001"):
+            launch.record_workspace(run)
+        assert len(run.research.candidates) == 1
+        assert run.research.budget_summary()["evaluations"]["used"] == 2

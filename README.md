@@ -12,7 +12,8 @@ can do the work.
 ## Install
 
 ARI needs Python 3.12 or later, Linux or macOS, and [uv](https://docs.astral.sh/uv/).
-Running agents also needs Docker. From the directory containing this README:
+Running agents also needs Docker, or a cloud sandbox such as
+[Modal](reference.md#sandboxes). From the directory containing this README:
 
 ```sh
 uv venv
@@ -164,7 +165,9 @@ ari run examples/curve-fitting --output runs/curve
 task's container with a copy of the best candidate so far. The researcher edits
 the copy and submits it through one tool, `record_candidate`. ARI saves the
 submission, has it reviewed, grades it, and returns the result to the
-researcher. This repeats until a limit in the settings is reached. Running the
+researcher. A submission identical to an earlier candidate is refused at no cost.
+This repeats until a limit in the settings is reached, or the best possible score
+if the objective names one with `score_ceiling`. Running the
 command again continues with whatever budget is left. To go past a finished
 run's limits, `ari extend` continues it in a new directory without re-running
 anything; see [Extend a finished run](reference.md#extend-a-finished-run).
@@ -177,6 +180,16 @@ also set the turn and token limits your agents support.
 To grade your own edits with no agent and no model, use settings without a
 researcher: `ari record examples/curve-fitting --config examples/curve-fitting/local.toml --output runs/mine`.
 That needs only Docker.
+
+To run the agents and graders on Modal, or another provider Harbor supports,
+instead of local Docker, install `.[modal]` and add this to `run.toml`:
+
+```toml
+[sandbox]
+type = "modal"
+```
+
+[Sandboxes](reference.md#sandboxes) says what differs.
 
 ## Set up your own task
 
