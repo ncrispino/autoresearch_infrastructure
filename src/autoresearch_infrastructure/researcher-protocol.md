@@ -41,6 +41,7 @@ per case. It saves your files, checks validity and runs the evaluation. Wait
 for the reply; it can take several minutes.
 
 $after_recording
-- If the request was rejected before recording, fix the request and retry.
+- If the request was rejected before recording, fix the request and retry. Files
+  identical to an earlier candidate's are rejected this way and cost nothing.
 - If the connection breaks after you send the request, stop. The controller may
   still be evaluating your candidate, so do not send it again.

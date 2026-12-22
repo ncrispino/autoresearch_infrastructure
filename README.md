@@ -165,7 +165,9 @@ ari run examples/curve-fitting --output runs/curve
 task's container with a copy of the best candidate so far. The researcher edits
 the copy and submits it through one tool, `record_candidate`. ARI saves the
 submission, has it reviewed, grades it, and returns the result to the
-researcher. This repeats until a limit in the settings is reached. Running the
+researcher. A submission identical to an earlier candidate is refused at no cost.
+This repeats until a limit in the settings is reached, or the best possible score
+if the objective names one with `score_ceiling`. Running the
 command again continues with whatever budget is left. To go past a finished
 run's limits, `ari extend` continues it in a new directory without re-running
 anything; see [Extend a finished run](reference.md#extend-a-finished-run).

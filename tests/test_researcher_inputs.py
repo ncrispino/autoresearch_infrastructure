@@ -606,3 +606,19 @@ def test_an_unlimited_session_is_told_it_continues_without_a_null_count():
     reply = elsewhere.dispatch_record_candidate("research", {
         "candidate": "workspace", "proposal": {"hypothesis": "h", "mechanism": "m"}})
     assert "/app/output/ now holds" in reply["next"]["note"] and "/workspace" not in reply["next"]["note"]
+
+
+def test_a_continuing_session_is_told_to_stop_at_the_best_possible_score(example, monkeypatch):
+    sessions = session_agent(monkeypatch, [[4, 10, 99]])
+    directory = example.make('memory=ari.Memory(conversations="all", conversation_mode="continue"),',
+                             settings=limits(6))
+    task = directory / "task.py"
+    task.write_text(task.read_text().replace("objective=ERROR", "objective=ari.Objective(ERROR, "
+                                             "score_ceiling=10)").replace('"error", "min"', '"error"')
+                    .replace("abs(10 - ", "(0 + "))
+    summary, opened = run(directory, example.output)
+    assert summary["stopped"] == "best possible score reached" and len(sessions) == 1
+    assert [reply["next"] is None for reply in sessions[0]["replies"]] == [False, True]
+    assert sessions[0]["replies"][-1]["stopped"] == "best possible score reached"
+    assert "The best possible score is 10." in sessions[0]["prompt"]
+    assert summary["selected"] == "candidate-0003"

@@ -43,6 +43,15 @@ _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 BASELINE = "candidate-0001"
 
 
+class DuplicateCandidateError(ValueError):
+    """The submitted files are identical to a saved candidate's. Nothing was saved or spent."""
+
+    def __init__(self, candidate_id: str):
+        self.candidate_id = candidate_id
+        super().__init__(f"These files are identical to {candidate_id}, so nothing was recorded or spent. "
+                         "Change them before submitting")
+
+
 @dataclass(frozen=True)
 class EvaluationArtifact:
     """Integrity-checked public and optional trusted-private attempt evidence."""
@@ -535,11 +544,14 @@ class Research(EvaluationLifecycle):
         evaluation=None,
         session_id=_SESSION,
         measure_rejected=False,
+        allow_duplicate=False,
     ) -> dict:
         """Save the workspace as a new candidate, or add repeats to a saved one.
 
         ``candidate="workspace"`` snapshots the current files. A saved candidate ID
-        evaluates only the repeats that candidate is still missing.
+        evaluates only the repeats that candidate is still missing. Files identical
+        to a saved candidate's raise ``DuplicateCandidateError`` before anything is
+        saved or spent, unless ``allow_duplicate`` is true.
 
         ``measure_rejected=True`` also evaluates the candidate when a reviewer
         rejected it. It stays invalid and is never selected. A candidate that a
@@ -559,7 +571,8 @@ class Research(EvaluationLifecycle):
             self._recording = True
             self._display.start_panel()
             try:
-                result = self._record(session_id, candidate, total_repeats, parent_id, proposal, measure_rejected)
+                result = self._record(session_id, candidate, total_repeats, parent_id, proposal, measure_rejected,
+                                      allow_duplicate)
                 self._notify(_final_stage(result), measured=result["evidence"])
                 return result
             except BaseException:
@@ -568,10 +581,11 @@ class Research(EvaluationLifecycle):
             finally:
                 self._recording = False
 
-    def _record(self, session_id, candidate, repeats, parent_id, proposal, measure_rejected=False):
+    def _record(self, session_id, candidate, repeats, parent_id, proposal, measure_rejected=False,
+                allow_duplicate=False):
         session = self._session(session_id)
         if candidate == "workspace":
-            candidate = self._save_workspace(session, parent_id, proposal)
+            candidate = self._save_workspace(session, parent_id, proposal, allow_duplicate)
         elif parent_id is not None or proposal is not None:
             raise ValueError("Saved candidate requests omit parent_id and proposal")
         elif candidate not in session["candidates"]:
@@ -601,7 +615,7 @@ class Research(EvaluationLifecycle):
             "remaining_evaluations": self.remaining_trial_starts,
         }
 
-    def _save_workspace(self, session, parent_id, proposal) -> str:
+    def _save_workspace(self, session, parent_id, proposal, allow_duplicate=False) -> str:
         if session["new_proposals"] >= self.config.max_candidates:
             raise ValueError("Candidate proposal limit reached")
         if proposal is not None and not isinstance(proposal, dict):
@@ -610,13 +624,17 @@ class Research(EvaluationLifecycle):
         parent = self._candidate_payload(_SESSION, parent_id)
         ignored = []
         payload = snapshot(self.workspace, ignored)
+        source_hash = digest(payload)
+        for saved_id, saved in session["candidates"].items():
+            if saved["source_hash"] == source_hash and not allow_duplicate:
+                raise DuplicateCandidateError(saved_id)
         session["new_proposals"] += 1
         candidate = f"candidate-{session['new_proposals']:04d}"
         record = {
             "id": candidate,
             "parent_id": parent_id,
             "proposal": proposal,
-            "source_hash": digest(payload),
+            "source_hash": source_hash,
             "scope": list(self.tasks),
             "status": "proposed",
             "created_at": time.time(),

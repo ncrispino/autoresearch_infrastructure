@@ -251,7 +251,7 @@ Two limits rule some of these out:
 | --- | --- |
 | `ari check TASK --output DIR` | Opens the task and prints its budget and who reviews. Starts nothing. |
 | `ari record TASK --output DIR` | Saves the workspace as a candidate, then reviews and evaluates it. Use it for your own edits. |
-| `ari run TASK --output DIR` | Evaluates the baseline, then starts researchers until a budget runs out. This calls your models. |
+| `ari run TASK --output DIR` | Evaluates the baseline, then starts researchers until a budget runs out or the [best possible score](#metrics-objectives-and-bounds) is reached. This calls your models. |
 | `ari extend TASK --from SRC --output DIR` | Continues the finished run `SRC` in a new directory with the larger limits of `--config`. Starts nothing; run `ari run` on `DIR` next. See [Extend a finished run](#extend-a-finished-run). |
 | `ari import TASK --from SRC --output DIR` | Starts a new run that reviews and evaluates the candidates of `SRC` again under this task. Starts nothing; `ari run` on `DIR` does the work. |
 | `ari prepare TASK --output DIR` | Builds or resolves the task's Harbor environments and, for a Harbor deliverable task, its grader image, and records them. It also checks that the seed is what the task's image ships. Starts no agent. `run` and `record` do this first themselves. |
@@ -423,6 +423,13 @@ saves it as the next candidate, checks validity and evaluates every case.
 `parent_id` names the candidate the edit started from and is used for the saved
 diff. `proposal` is a dictionary of your notes, such as a hypothesis.
 
+Files identical to any saved candidate's, the baseline included, raise
+`DuplicateCandidateError`, which names that candidate. No candidate, review or
+evaluation is used, and a researcher can edit and submit again in the same start.
+To measure the same files more often, use [repeats](#repeats). `ari record` on
+unchanged files finishes the saved candidate if its review or evaluation did not
+finish, and otherwise reports the duplicate.
+
 | Result key | Meaning |
 | --- | --- |
 | `candidate_id` | For example `candidate-0002`. |
@@ -474,8 +481,9 @@ retries evaluations that failed or were interrupted.
 ### Resume
 
 Open the same output with the same setup to continue. Completed evaluations are
-reused. `record_candidate()` with no ID always saves a new candidate, so a script
-that resumes should read `research.candidates` first.
+reused. `record_candidate()` with no ID saves a new candidate, so a script that
+resumes should read `research.candidates` first, and pass a saved ID to finish
+that candidate's evaluations.
 
 The setup is the objective, metrics, limits, cases, conditions, starting files,
 `evaluation_config`, the source files of the evaluator and validity functions, the
@@ -513,11 +521,19 @@ objective = ari.Objective(score, tie_breakers=(LATENCY,), metrics=(QUALITY, TOKE
 `ari.Metric(name, direction="max", minimum=None, maximum=None, bounds_scope="each")`
 declares one measurement and, optionally, a bound on it.
 
-`ari.Objective(score, direction=None, tie_breakers=(), description="", metrics=None)`
+`ari.Objective(score, direction=None, tie_breakers=(), description="", metrics=None, score_ceiling=None)`
 ranks candidates. `score` is a metric, or a function of the metric values that
 returns one finite number. A function is maximized unless `direction="min"`. When
 scores tie, the tie-breaker metrics decide in order. A bare `Metric` works as an
 objective.
+
+`score_ceiling` is the best possible score, when you know it, such as `1.0` for a
+success rate. `ari run` then stops, with `stopped` set to `"best possible score
+reached"`, once the selected candidate reaches it. That candidate must be valid,
+feasible and measured on every case and repeat, so one lucky repeat does not stop
+a run. It needs a maximized objective without tie-breakers. The two base tasks
+that score a success rate set it to 1 themselves. Without a ceiling, a run
+continues to its limits.
 
 `metrics` lists every metric the evaluator returns. Pass it when `score` is a
 function, or when the evaluator returns metrics that the score and the

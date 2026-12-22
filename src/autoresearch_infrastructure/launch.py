@@ -25,7 +25,7 @@ from .inputs import ResearcherInputs, present
 from .instructions import task_facts
 from .ledger import StartLedger
 from .persistence import digest, remove_tree, sha256_file, write_json
-from .research import BASELINE, Research
+from .research import BASELINE, DuplicateCandidateError, Research
 from .search import RESEARCHER_PROTOCOL, candidate_path, propose, researcher_starts, reset_candidate
 from .source_tree import python_tree_hash, snapshot, task_context_digest
 from .task import Run, RunSettings, Task, load_task
@@ -437,7 +437,8 @@ def _replay(run: OpenRun) -> None:
             continue
         research.reset_workspace(entry["files"])
         proposal = {**(entry["proposal"] or {}), "reevaluated_from": entry["id"]}
-        result = research.record_candidate(total_repeats=repeats, parent_id=entry["parent_id"], proposal=proposal)
+        result = research.record_candidate(total_repeats=repeats, parent_id=entry["parent_id"], proposal=proposal,
+                                           allow_duplicate=True)  # keep the source's IDs, whatever it held
         if result["candidate_id"] != entry["id"]:
             raise RuntimeError(f"Re-evaluated {entry['id']} was saved as {result['candidate_id']}")
 
@@ -545,14 +546,20 @@ def _prepare(run: OpenRun) -> None:
 def record_workspace(run: OpenRun) -> dict:
     """Save the current workspace as a candidate, then review and evaluate it.
 
-    Every call saves a new candidate, including when the workspace is unchanged.
+    Files identical to a saved candidate's are refused, unless that candidate's
+    review or evaluation never finished: then this finishes it.
     """
     repeats = run.settings.repeats
     _prepare(run)
     _replay(run)
     # The workspace was last saved as the newest candidate, so that is this one's parent.
     parent = next(reversed(run.research.candidates), None)
-    result = run.research.record_candidate(total_repeats=repeats, parent_id=parent)
+    try:
+        result = run.research.record_candidate(total_repeats=repeats, parent_id=parent)
+    except DuplicateCandidateError as duplicate:
+        if not _pending(run.research, duplicate.candidate_id):
+            raise
+        result = run.research.record_candidate(duplicate.candidate_id, total_repeats=repeats)
     measured = run.research.measured(result["candidate_id"])
     return run.save(run.summary("recorded" if measured else "not_measured", recorded=result["candidate_id"]))
 
@@ -663,12 +670,21 @@ def _check_baseline(research: Research, measure_rejected: bool) -> None:
 
 
 def _exhausted(run: OpenRun, panel: int, starting: bool = True) -> str | None:
-    """Name the budget that prevents another proposal, or None when one more fits.
+    """Say why no other proposal should be made, or None when one more fits.
+
+    That is a selected candidate at the objective's ``score_ceiling``, or a used budget.
 
     ``starting=False`` asks about another proposal within a session that is
     already running, which needs no further researcher start.
     """
     research, ledger = run.research, run.ledger
+    ceiling, selected = research.objective.score_ceiling, research.selected
+    if ceiling is not None and selected is not None and research.measured(selected):
+        evidence = research.evidence(selected)
+        if (evidence.get("task_completed") is True and evidence.get("feasible") is True
+                and evidence.get("total_repeats", 0) >= run.settings.repeats
+                and evidence.get("score") is not None and evidence["score"] >= ceiling):
+            return "best possible score reached"
     if starting and ledger.remaining("researcher") < 1:
         return "researcher starts used"
     if research.proposals >= run.settings.limits.max_candidates:

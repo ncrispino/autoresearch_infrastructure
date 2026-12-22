@@ -384,7 +384,7 @@ def harbor_task_files(
     return Task(
         seed=evaluator.seed(run.output / "seed"),
         instructions=instructions,
-        objective=objective or SUCCESS_RATE,
+        objective=objective or Objective(SUCCESS_RATE, score_ceiling=1.0),
         evaluator=evaluator,
         validity=validity,
         cases=tuple(tasks),
@@ -445,7 +445,8 @@ def harbor_harness(
     return Task(
         seed=run.directory / seed,
         instructions=researcher_goal(sessions=sessions, advice=advice),
-        objective=Objective(SUCCESS_RATE, description="Complete the Harbor tasks more reliably"),
+        objective=Objective(SUCCESS_RATE, description="Complete the Harbor tasks more reliably",
+                            score_ceiling=1.0),
         evaluator=evaluator,
         validity=_ProgramValidity(program_manifest(run.directory / seed)["id"], validity),
         cases=tuple(harbor_tasks),

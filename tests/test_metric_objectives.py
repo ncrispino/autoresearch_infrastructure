@@ -254,3 +254,16 @@ def test_one_bad_repeat_cannot_hide_behind_a_good_average_unless_requested(tmp_p
 def test_unknown_bound_scope_is_rejected_before_evaluation(scope):
     with pytest.raises(ValueError, match="bounds_scope"):
         ari.Metric("memory", maximum=100, bounds_scope=scope)
+
+
+def test_score_ceiling_requires_a_finite_maximized_objective():
+    objective = ari.Objective(QUALITY, score_ceiling=1)
+    assert objective.score_ceiling == 1.0
+    assert objective.identity()["score_ceiling"] == 1.0
+    for ceiling in (True, "1", float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="Score ceiling"):
+            ari.Objective(QUALITY, score_ceiling=ceiling)
+    with pytest.raises(ValueError, match="maximized"):
+        ari.Objective(LENGTH, score_ceiling=0)
+    with pytest.raises(ValueError, match="tie-breakers"):
+        ari.Objective(QUALITY, tie_breakers=(COST,), score_ceiling=1)

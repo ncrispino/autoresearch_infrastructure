@@ -123,7 +123,9 @@ class Objective:
     mean of each metric. ``tie_breakers`` are metrics compared in order when
     scores are equal. ``metrics`` lists every metric the evaluator reports; give
     it when the evaluator reports more than ``score`` and ``tie_breakers`` name,
-    or when ``score`` is a function.
+    or when ``score`` is a function. ``score_ceiling`` is the best score
+    possible, when one is known: an automated search stops once an eligible, fully
+    measured candidate reaches it.
     """
 
     score: Metric | Callable[[MetricValues], float]
@@ -131,6 +133,7 @@ class Objective:
     tie_breakers: tuple[Metric, ...] = ()
     description: str = ""
     metrics: tuple[Metric, ...] | None = None
+    score_ceiling: float | None = None
 
     def __post_init__(self):
         if not isinstance(self.score, Metric) and not callable(self.score):
@@ -146,6 +149,12 @@ class Objective:
         if direction not in {"max", "min"}:
             raise ValueError("Objective direction must be min or max")
         object.__setattr__(self, "direction", direction)
+        if self.score_ceiling is not None:
+            if direction != "max":
+                raise ValueError("A score ceiling requires a maximized objective")
+            if self.tie_breakers:
+                raise ValueError("A score ceiling cannot establish the optimum when tie-breakers remain")
+            object.__setattr__(self, "score_ceiling", _number(self.score_ceiling, "Score ceiling"))
         if (
             not isinstance(self.tie_breakers, tuple)
             or any(not isinstance(m, Metric) for m in self.tie_breakers)
@@ -171,6 +180,7 @@ class Objective:
             "score": {"metric": self.score.name} if isinstance(self.score, Metric)
             else {"function": code_identity(self.score)},
             "direction": self.direction,
+            **({} if self.score_ceiling is None else {"score_ceiling": self.score_ceiling}),
             "tie_breakers": [asdict(m) for m in self.tie_breakers],
             "aggregation": "score-of-equal-metric-means",
         }
