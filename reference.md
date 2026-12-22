@@ -608,8 +608,9 @@ at 1 when the result is deterministic.
 
 ARI does not summarize the spread or retry a failed evaluation by itself. What to
 report and which failures deserve another try depend on the task: a timeout may
-be a dropped connection or a slow algorithm. Report a spread as another metric,
-and write any retry inside your evaluator, where one call is one evaluation.
+be a dropped connection or a slow algorithm. Write a retry inside your evaluator,
+where one call is one evaluation. To score on a spread, measure several times
+inside one evaluation and return the spread as a metric.
 
 The evaluator runs in the controller process, as do the validity function and the objective
 function. ARI never imports or executes candidate files. An evaluator that
