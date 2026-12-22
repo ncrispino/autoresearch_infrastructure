@@ -23,7 +23,7 @@ from . import memory as memory_views
 from .api import Validity, code_identity
 from .inputs import ResearcherInputs, present
 from .instructions import task_facts
-from .ledger import StartLedger
+from .ledger import StartLedger, capacity
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .research import BASELINE, DuplicateCandidateError, Research
 from .search import RESEARCHER_PROTOCOL, candidate_path, propose, researcher_starts, reset_candidate
@@ -421,7 +421,8 @@ def _replay_plan(source: Path, seed: Path, settings: RunSettings) -> list[dict]:
     if not replay or replay[0]["id"] != BASELINE or digest(replay[0]["files"]) != digest(snapshot(seed)):
         raise ValueError("Re-evaluation needs the source's baseline to be this task's starting files")
     cells = settings.repeats * len(state["sessions"]["research"]["spec"]["affected_tasks"])
-    if settings.limits.max_candidates < len(replay) or settings.limits.max_evaluations < len(replay) * cells:
+    evaluations = capacity(settings.limits.max_evaluations)
+    if settings.limits.max_candidates < len(replay) or evaluations < len(replay) * cells:
         raise ValueError(f"Re-evaluating {len(replay)} candidates needs at least {len(replay)} candidates and "
                          f"{len(replay) * cells} evaluations in the limits")
     return replay

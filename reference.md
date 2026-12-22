@@ -99,7 +99,7 @@ Run settings are one TOML file, `run.toml`, with six tables and no others:
 | `[limits]` key | Default | Meaning |
 | --- | --- | --- |
 | `candidates` | 10 | Candidates the run may save, including the baseline. |
-| `evaluations` | 20 | Evaluations the run may start. |
+| `evaluations` | 20 | Evaluations the run may start, or `"unlimited"`. See [Unlimited evaluations](#unlimited-evaluations). |
 | `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. See [Repeats](#repeats). |
 | `parallel` | 1 | Evaluations that run at the same time. |
 
@@ -130,6 +130,22 @@ that supports MCP servers and ATIF trajectories. Credentials and agent options
 use Harbor's own configuration. The
 [curve-fitting settings](examples/curve-fitting/run.toml) are a complete example
 with agents, and [local.toml](examples/curve-fitting/local.toml) is one without.
+
+### Unlimited evaluations
+
+A run needs `candidates` x cases x `repeats` evaluations, so a fixed limit goes
+stale when you add a case. `evaluations = "unlimited"` removes only that limit;
+in Python it is `ari.Limits(max_evaluations="unlimited")`. Candidates, repeats,
+agent starts and a `score_ceiling` still end the run, and so does any limit your
+evaluator sets itself. Starts are still counted and saved, failed ones included,
+and shown as `300 (unlimited)`. ARI still does not retry a failed evaluation by
+itself, but each time you rerun the command to finish one, it starts again with
+no limit on the total.
+
+`run.settings.limits.max_evaluations` is then the text `"unlimited"`, which
+`run.starts(...)` accepts as a limit. A task that computes with it, for example to
+size a budget of its own, should use a number from `[task]` instead. `ari extend`
+can go from a number to `"unlimited"`, but not back.
 
 ### Sandboxes
 
@@ -435,7 +451,7 @@ finish, and otherwise reports the duplicate.
 | `candidate_id` | For example `candidate-0002`. |
 | `status` | `valid` or `invalid`. |
 | `selected` | The selected candidate after this call, or `None`. |
-| `remaining_evaluations` | Evaluations left in the limit. |
+| `remaining_evaluations` | Evaluations left in the limit, or `"unlimited"`. |
 | `evidence["validity"]` | The verdict and its reasons. |
 | `evidence["evaluation"]` | `not_started`, `completed` or `incomplete`. |
 | `evidence["metrics"]` | The mean of each metric, by metric name. |
@@ -755,7 +771,7 @@ at 1 when the result is deterministic.
 - The score is computed from the mean of each metric over those measurements.
   Researchers also see each repeat as its own row in `scores.json`.
 - Each repeat uses one of the run's `evaluations`, so allow
-  candidates x cases x `repeats`.
+  candidates x cases x `repeats`, or set it to `"unlimited"`.
 - `context.repeat` is the repeat's number, from 1. An evaluator can use it as a
   random seed, so that every candidate is measured on the same seeds.
 
@@ -778,7 +794,8 @@ evaluator raises to refuse them all.
 ## Starts and the ledger
 
 A start is one launch of an agent or a Harbor trial. `StartLedger` is a file that
-counts starts against fixed limits.
+counts starts against fixed limits. A limit of `"unlimited"` counts a kind without
+ever refusing it, and `remaining` is then `math.inf`.
 
 ```python
 from pathlib import Path
@@ -867,7 +884,7 @@ The two that start a solver do the following:
 - They read the solver from `[task.solver]` in the run settings.
 - They use each key of `harbor_tasks` as a case name.
 - They use one `solver_trial` start for each evaluation and allow as many as
-  `evaluations` in `[limits]`.
+  `evaluations` in `[limits]`, which may be `"unlimited"`.
 - They build each Harbor task's image from its Dockerfile. To use a prepared
   image, write `image = "sha256:..."` under `[task]`.
 
@@ -1283,7 +1300,7 @@ def harness_evaluator(run):
         solver_image=run.image,           # image ID of the image with the CLI
         model="openai/gpt-6-luna",
         harness="codex",                  # or "claude-code"
-        ledger=run.starts(solver_trial=evaluations, solver_session=evaluations),
+        ledger=run.starts(solver_trial=evaluations, solver_session=evaluations),  # times max_harness_sessions
         max_harness_sessions=1,           # solver sessions per trial, default 2
     )
 ```

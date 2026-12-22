@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
+from .ledger import capacity
 from .persistence import digest, write_json
 from .source_tree import snapshot
 
@@ -32,27 +33,31 @@ class EvaluationLifecycle:
             self._lock.acquire()
 
     @property
-    def remaining_trial_starts(self) -> int:
-        return self.config.max_solver_trial_starts - self.state["solver_trial_starts"]
+    def remaining_trial_starts(self) -> float:
+        """Starts not yet charged: ``math.inf`` when they are unlimited."""
+        return capacity(self.config.max_solver_trial_starts) - self.state["solver_trial_starts"]
 
     @property
-    def available_trial_start_capacity(self) -> int:
-        reserved = sum(
+    def reserved_trial_starts(self) -> int:
+        return sum(
             len(item["remaining_cells"])
             for item in self.state.get("reservations", {}).values()
             if item["status"] == "active"
         )
-        return self.remaining_trial_starts - reserved
+
+    @property
+    def available_trial_start_capacity(self) -> float:
+        return self.remaining_trial_starts - self.reserved_trial_starts
 
     def _instance_id(self, session: dict) -> str:
         return session["spec"].get("instance_id") or session["spec"]["session_id"]
 
-    def remaining_instance_trial_starts(self, session_id: str) -> int:
+    def remaining_instance_trial_starts(self, session_id: str) -> float:
         session = self._session(session_id)
         instance = self.state["instances"][self._instance_id(session)]
-        return instance["solver_trial_start_limit"] - instance["solver_trial_starts"]
+        return capacity(instance["solver_trial_start_limit"]) - instance["solver_trial_starts"]
 
-    def available_instance_trial_start_capacity(self, session_id: str) -> int:
+    def available_instance_trial_start_capacity(self, session_id: str) -> float:
         instance_id = self._instance_id(self._session(session_id))
         reserved = sum(
             len(item["remaining_cells"])
@@ -60,7 +65,7 @@ class EvaluationLifecycle:
             if item["status"] == "active" and item.get("instance_id") == instance_id
         )
         instance = self.state["instances"][instance_id]
-        return instance["solver_trial_start_limit"] - instance["solver_trial_starts"] - reserved
+        return capacity(instance["solver_trial_start_limit"]) - instance["solver_trial_starts"] - reserved
 
     def _save_state(self) -> None:
         with self._lock:

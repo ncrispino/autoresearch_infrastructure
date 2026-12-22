@@ -217,3 +217,15 @@ def test_without_a_split_the_submission_note_overrides_only_the_session_and_the_
         "grading applies to the deliverable still hold.")
     # Three evaluations: the baseline's and two more, though the candidate limit would allow three proposals.
     assert notes["ari_budget"].endswith("The run can score up to 2 proposals.")
+
+
+def test_unlimited_evaluations_leave_the_candidates_to_bound_the_proposals(tmp_path):
+    pytest.importorskip("harbor")
+    from autoresearch_infrastructure import launch
+
+    deliverable_task(tmp_path)
+    settings = tmp_path / "task/settings.toml"
+    settings.write_text(settings.read_text().replace("candidates = 4\n", 'candidates = 4\nevaluations = "unlimited"\n'))
+    run = launch.open_run(tmp_path / "task", settings, tmp_path / "run", "sha256:" + "a" * 64)
+    with run.research:
+        assert run.inputs.named_environment["ari_budget"].endswith("The run can score up to 3 proposals.")
