@@ -273,7 +273,8 @@ Two limits rule some of these out:
 | `ari import TASK --from SRC --output DIR` | Starts a new run that reviews and evaluates the candidates of `SRC` again under this task. Starts nothing; `ari run` on `DIR` does the work. |
 | `ari prepare TASK --output DIR` | Builds or resolves the task's Harbor environments and, for a Harbor deliverable task, its grader image, and records them. It also checks that the seed is what the task's image ships. Starts no agent. `run` and `record` do this first themselves. |
 | `ari extract-seed HARBOR_TASK --deliverable PATH --output DIR` | Copies what a Harbor task's image holds at `PATH` into the new directory `DIR`, to use as the seed when importing the task. Builds the image and starts nothing. |
-| `ari view DIR --html FILE` | Writes the results as one HTML page. `FILE` must not exist yet. |
+| `ari serve DIR` | Opens a local, read-only server to browse the results in a web browser. See [Viewer](#viewer). |
+| `ari view DIR --html FILE` | Exports the results as one self-contained HTML page. `FILE` must not exist yet. |
 | `ari inspect DIR` | Prints the results as JSON. |
 | `ari sealed DIR` | Prints the held-out rewards that a [Harbor deliverable task](#improve-a-harbor-tasks-deliverable) recorded privately. |
 | `ari instructions TASK_OR_RUN [--changes] [--rendered]` | Shows how a task's `instruction.md` became the researcher's instructions: one hunk per part of its split, with the source's words as `-` lines, the words used instead as `+` lines, and the reason. `--changes` leaves out the verbatim parts; `--rendered` prints the instructions as the researcher sees them, after any transforms. Given a run directory, it reads what that run's plan recorded. Starts nothing. |
@@ -384,7 +385,6 @@ DIR/
       agent/retained/        files exported after each start, when they are kept
       agent/researcher-starts.json   every researcher start, oldest first
   summary.json       the outcome of the last run or record
-  viewer.html        the same results as a page
 ```
 
 Keep the run directory of a paid run in storage that persists, outside the source
@@ -1641,11 +1641,31 @@ changes. Every start saves, under `agent/inputs/<invocation>/`:
 
 ## Viewer
 
-`ari view DIR --html FILE` writes one read-only HTML page. `ari record` and
-`ari run` write the same page to `viewer.html` in the run directory. `DIR` may be
-a run directory or a `Research` output. The page charts each metric by candidate
-and shows each candidate's files, diff, verdict and evaluations. When reading
-it, keep these in mind:
+```sh
+ari serve <run-dir>                       # browse the run on this machine
+ari view <run-dir> --html snapshot.html   # export one self-contained page
+```
+
+`ari serve` prints an address to open and runs until you press Ctrl+C. It reads
+the run's files in place and loads an agent's trajectory only when you open it,
+so the size of the run does not matter. Reload the page to see the progress of a
+run that is still going. It uses the first free port from 8710 to 8719, or
+`--port`.
+
+The server only reads. It serves the page, the run's index, and the trajectories
+that index lists, each checked against its recorded hash. Private evidence and
+other files are not reachable. It listens on `127.0.0.1`, so only this machine can
+open it. For a run on another machine, forward the port, as in
+`ssh -L 8710:127.0.0.1:8710 HOST`. `--host` listens on another address, but there
+is no login, so anyone who can reach that address can read the results.
+
+`ari view --html` writes a page that needs no server, to keep or to send. It holds
+every trajectory in full, so it refuses a run whose trajectories exceed 50 MB in
+total and writes nothing. `ari run` and `ari record` do not export a page.
+
+`DIR` may be a run directory or a `Research` output. The page charts each metric
+by candidate and shows each candidate's files, diff, verdict and evaluations. When
+reading it, keep these in mind:
 
 - A candidate with no completed measurement is left out of the chart and never
   plotted as zero.
@@ -1655,8 +1675,16 @@ it, keep these in mind:
   shown when their saved hash verifies. The page embeds images up to 1 MB each
   and 4 MB in total. A larger image stays in the run directory and the page
   shows a warning.
-- Agent trajectories are shown in ATIF, when an agent ran. A trajectory is the
-  agent's own record of its messages and tool calls.
+- An agent's trajectory (ATIF) is its own record of its messages and tool calls.
+  The page shows it as a transcript, with each result beside the call it answers.
+  Long text is folded and can be shown in full. "Show raw JSON" shows the saved
+  file.
+- Researcher sessions are listed in the overview with their parent and the
+  candidates they submitted. A candidate shows the session that submitted it, its
+  review and its evaluations separately. When no record links a session to a
+  candidate, the page says so.
+- The links to edits and submissions in a transcript are found from tool names and
+  arguments, so an unusual tool may be missed. The transcript itself is complete.
 
 The viewer reads saved results. It does not evaluate anything or change a run.
 
@@ -1708,8 +1736,8 @@ set `ARI_MODAL_TESTS=1` and `ARI_MODAL_TEST_IMAGE=python@sha256:...`, with Modal
 credentials.
 
 `npm run test:viewer -- PATH_TO_PACKING_HTML` and
-`npm run test:progress -- PATH_TO_HTML` drive the viewer in Chromium. They need
-the locked Node dependencies and a Playwright Chromium, or
+`npm run test:progress -- PATH_TO_HTML` drive the viewer in Chromium. `tests/test_serve.py` does the
+same for transcripts when Node can load Playwright. They need the locked Node dependencies and a Playwright Chromium, or
 `CHROMIUM_EXECUTABLE_PATH`.
 
 ## What ARI does not do

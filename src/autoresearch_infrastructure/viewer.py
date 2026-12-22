@@ -8,8 +8,10 @@ import json
 import math
 import os
 import re
+import shlex
 import socket
 import stat
+from contextvars import ContextVar
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -25,6 +27,9 @@ MAX_CANDIDATE_COMPARISON_TOTAL_BYTES = 20_000_000
 MAX_PREVIEW_IMAGE_BYTES = 1_000_000
 MAX_PREVIEW_IMAGE_TOTAL_BYTES = 4_000_000
 _IMAGE_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+# Whether an index reads trajectories, to check their hashes and total their costs. ``ari serve`` leaves
+# that until one is opened, so listing a run costs the same however large its trajectories are.
+_READ_TRAJECTORIES: ContextVar[bool] = ContextVar("read_trajectories", default=True)
 _SAFE_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 _HASH = re.compile(r"[0-9a-f]{64}")
 _CANDIDATE_ID = re.compile(r"candidate-(\d+)")
@@ -188,12 +193,13 @@ def _trajectory_link(metadata: dict, jobs: Path) -> str | None:
         return None
     if not trajectory.is_file():
         return None
-    try:
-        data = _read_bounded(trajectory)
-    except ValueError:
-        return None
-    if hashlib.sha256(data).hexdigest() != expected_hash:
-        return None
+    if _READ_TRAJECTORIES.get():
+        try:
+            data = _read_bounded(trajectory)
+        except ValueError:
+            return None
+        if hashlib.sha256(data).hexdigest() != expected_hash:
+            return None
     return f"/jobs/{quote(job, safe='')}/trials/{quote(trial, safe='')}"
 
 
@@ -205,7 +211,7 @@ def _nonnegative_number(value: object) -> int | float | None:
 
 def _trajectory_usage(metadata: dict, jobs: Path) -> dict | None:
     """Read cost and token totals only from the hash-verified ATIF used by the viewer."""
-    if _trajectory_link(metadata, jobs) is None:
+    if not _READ_TRAJECTORIES.get() or _trajectory_link(metadata, jobs) is None:
         return None
     trajectory = jobs / metadata["viewer_job"] / metadata["viewer_trial"] / "agent/trajectory.json"
     try:
@@ -307,6 +313,55 @@ def _researcher_metadata(session_root: Path, jobs: Path, warnings: list[str]) ->
     return rendered
 
 
+def _researcher_sessions(session_root: Path, trajectories: list[dict], warnings: list[str]) -> list[dict]:
+    """Researcher starts, oldest first, each with its trajectory, its parent and what it submitted.
+
+    ``None`` means that nothing recorded it: a trajectory without a start keeps
+    its place in the list but is not attributed to any candidate.
+    """
+    path = session_root / "agent/researcher-starts.json"
+    starts = []
+    if path.exists():
+        try:
+            starts = _read_json(path).get("starts")
+            if not isinstance(starts, list):
+                raise ValueError(f"Researcher starts are malformed: {path}")
+        except ValueError as exc:
+            warnings.append(str(exc))
+            starts = []
+    unmatched = list(trajectories)
+    sessions = []
+    for number, start in enumerate(starts, 1):
+        if not isinstance(start, dict):
+            warnings.append(f"Ignored malformed researcher start {number}: {path}")
+            continue
+        recorded = start.get("trajectory_sha256")
+        trajectory = next((item for item in unmatched if recorded and item.get("sha256") == recorded), None)
+        if trajectory is not None:
+            unmatched.remove(trajectory)
+        invocation, inputs = start.get("invocation"), {}
+        if isinstance(invocation, str) and _SAFE_COMPONENT.fullmatch(invocation):
+            try:
+                saved = _safe_child(session_root, f"agent/inputs/{invocation}/inputs.json")
+                inputs = _read_json(saved) if saved.exists() else {}
+            except ValueError as exc:
+                warnings.append(str(exc))
+        submissions = inputs.get("submissions")
+        sessions.append({
+            "number": number,
+            "invocation": invocation,
+            "status": start.get("status"),
+            "parent_id": inputs.get("parent_id"),
+            "submissions": [item for item in submissions if isinstance(item, dict)]
+            if isinstance(submissions, list) else None,
+            "trajectory": trajectory,
+        })
+    for trajectory in unmatched:
+        sessions.append({"number": None, "invocation": None, "status": None, "parent_id": None,
+                         "submissions": None, "trajectory": trajectory})
+    return sessions
+
+
 def _solver_wrapper(output: Path, result_path: str, warnings: list[str]) -> tuple[Path, dict] | None:
     try:
         result = _safe_child(output, result_path)
@@ -345,6 +400,13 @@ def _saved_solver_metadata(output: Path, wrapper: Path, value: dict, jobs: Path,
             raise ValueError("Solver ATIF has no valid evidence hash")
         session_root = output / "sessions" / relative[1]
         source = _safe_child(session_root, path.lstrip("/"))
+        if not _READ_TRAJECTORIES.get():
+            if not source.is_file():
+                raise ValueError("Stored solver ATIF is missing")
+            rendered.update(saved_path=source.relative_to(output).as_posix(),
+                            saved_key=f"/api/research/trajectories/{expected}",
+                            native_session_id=value.get("session_id"))
+            return rendered
         raw = _read_bounded(source)
         if hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError("Stored solver ATIF hash mismatch")
@@ -761,6 +823,9 @@ def _candidate_artifact_images(output, records, candidate_root, candidate_hash, 
                     continue
                 try:
                     path = _safe_child(output, attempt["result_path"])
+                    if not _READ_TRAJECTORIES.get() and not any(
+                            item.suffix.lower() in _IMAGE_TYPES for item in (path.parent / "artifacts").rglob("*")):
+                        continue  # nothing to show, so do not read the tree to check its seal
                     if not path.is_relative_to(candidate_root / "evaluations"):
                         raise ValueError("Artifact result is outside its candidate evaluations")
                     wrapper = json.loads(_read_bounded(path, 1_000_000))
@@ -954,8 +1019,24 @@ def _attach_approved_partials(
     return hashlib.sha256(raw).hexdigest()
 
 
-def build_index(output: Path, *, partial_evidence: Path | None = None) -> dict:
-    """Build bounded navigation data from controller state and saved evidence."""
+def build_index(output: Path, *, partial_evidence: Path | None = None, read_trajectories: bool = True) -> dict:
+    """Build bounded navigation data from controller state and saved evidence.
+
+    With ``read_trajectories=False`` no trajectory is opened: each is listed
+    unverified, must be checked when it is read, and costs are ``None``.
+    """
+    token = _READ_TRAJECTORIES.set(read_trajectories)
+    try:
+        index = _build_index(output, partial_evidence)
+    finally:
+        _READ_TRAJECTORIES.reset(token)
+    if not read_trajectories:
+        for part in (index["run"], *index["sessions"]):
+            part["costs"] = None
+    return index
+
+
+def _build_index(output: Path, partial_evidence: Path | None) -> dict:
     if output.is_symlink() or not output.is_dir():
         raise ValueError(f"Run output is not a directory: {output}")
     output = output.resolve()
@@ -1150,6 +1231,7 @@ def build_index(output: Path, *, partial_evidence: Path | None = None) -> dict:
                 "execution": frozen_contract,
                 "researcher_trajectory": researcher,
                 "researcher_trajectories": researchers,
+                "researcher_sessions": _researcher_sessions(session_root, researchers, warnings),
                 "baseline": baseline,
                 "candidates": candidates,
             }
@@ -1262,87 +1344,71 @@ def dashboard_html(data: dict | None = None, *, template: str | None = None) -> 
     )
 
 
-def _snapshot_trajectories(data: dict, output: Path) -> dict[str, dict]:
-    """Embed only hash-bound ATIF referenced by the rendered controller evidence."""
-    saved: dict[str, dict] = {}
-    total = 0
-
-    def visit(value: object) -> None:
-        nonlocal total
-        if isinstance(value, list):
-            for item in value:
-                visit(item)
-            return
+def _trajectory_references(data: dict) -> dict[str, dict]:
+    """Every distinct trajectory the page shows whose stored bytes are bound to a hash, by its key in the page."""
+    shown: list[dict] = []
+    for session in data["sessions"]:
+        shown.extend(session["researcher_trajectories"])
+        for record in [*session["baseline"], *(r for c in session["candidates"] for r in c["evidence"])]:
+            shown.append(record["validator_trajectory"])
+            for cell in record["cells"]:
+                for attempt in cell["trial_starts"]:
+                    shown.extend(_attempt_trajectories(attempt))
+    found: dict[str, dict] = {}
+    for value in shown:
         if not isinstance(value, dict):
-            return
-        stored = value.get("saved_path")
-        key = value.get("saved_key")
-        expected = value.get("sha256")
-        if (
-            isinstance(stored, str)
-            and isinstance(expected, str)
-            and _HASH.fullmatch(expected)
-            and key == f"/api/research/trajectories/{expected}"
-            and key not in saved
-        ):
-            path = _safe_child(output, stored)
-            raw = _read_bounded(path)
-            if hashlib.sha256(raw).hexdigest() != expected:
-                raise ValueError(f"Trajectory changed while writing preview: {path}")
-            total += len(raw)
-            if total > MAX_PREVIEW_TRAJECTORY_BYTES:
-                raise ValueError("Preview trajectories exceed the 50 MB aggregate limit")
-            saved[key] = {"sha256": expected, "raw": raw.decode("utf-8")}
-        link = value.get("viewer_url")
-        expected = value.get("sha256")
-        job = value.get("viewer_job")
-        trial = value.get("viewer_trial")
-        if (
-            isinstance(link, str)
-            and isinstance(expected, str)
-            and _HASH.fullmatch(expected)
-            and isinstance(job, str)
-            and _SAFE_COMPONENT.fullmatch(job)
-            and isinstance(trial, str)
-            and _SAFE_COMPONENT.fullmatch(trial)
-            and link == f"/jobs/{quote(job, safe='')}/trials/{quote(trial, safe='')}"
-            and link not in saved
-            and not (isinstance(key, str) and key in saved)
-        ):
-            jobs = output / "harbor-jobs"
-            trial_root = jobs / job / trial
-            agent = trial_root / "agent"
-            path = agent / "trajectory.json"
-            if any(parent.is_symlink() for parent in (jobs, jobs / job, trial_root, agent)):
-                raise ValueError(f"Trajectory parent changed while writing preview: {path}")
-            raw = _read_bounded(path)
-            if hashlib.sha256(raw).hexdigest() != expected:
-                raise ValueError(f"Trajectory changed while writing preview: {path}")
-            try:
-                parsed = json.loads(raw)
-            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                raise ValueError(f"Trajectory is not valid UTF-8 JSON: {path}") from exc
-            if not isinstance(parsed, dict):
-                raise ValueError(f"Trajectory must contain a JSON object: {path}")
-            total += len(raw)
-            if total > MAX_PREVIEW_TRAJECTORY_BYTES:
-                raise ValueError("Preview trajectories exceed the 50 MB aggregate limit")
-            saved[link] = {"sha256": expected, "raw": raw.decode("utf-8")}
-        for item in value.values():
-            visit(item)
+            continue
+        # A saved copy or a link is only set on metadata that carries a valid hash.
+        key = value.get("saved_key") or value.get("viewer_url")
+        if key:
+            found.setdefault(key, value)
+    return found
 
-    visit(data.get("sessions", []))
-    return saved
+
+def _trajectory_source(metadata: dict) -> str:
+    """Where a referenced trajectory is stored, relative to the experiment output."""
+    if metadata.get("saved_key"):
+        return metadata["saved_path"]
+    return f"harbor-jobs/{metadata['viewer_job']}/{metadata['viewer_trial']}/agent/trajectory.json"
+
+
+def _trajectory_bytes(metadata: dict, output: Path) -> bytes:
+    """The stored bytes of a referenced trajectory, after checking them against its hash."""
+    path = _safe_child(output, _trajectory_source(metadata))
+    raw = _read_bounded(path)
+    if hashlib.sha256(raw).hexdigest() != metadata["sha256"]:
+        raise ValueError(f"Trajectory changed after it was recorded: {path}")
+    try:
+        parsed = json.loads(raw)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Trajectory is not valid UTF-8 JSON: {path}") from exc
+    if not isinstance(parsed, dict):
+        raise ValueError(f"Trajectory must contain a JSON object: {path}")
+    return raw
+
+
+def _snapshot_trajectories(data: dict, output: Path) -> dict[str, dict]:
+    """The text of every trajectory the page shows, or an error when they are too large for one page."""
+    references = _trajectory_references(data)
+    total = sum(_safe_child(output, _trajectory_source(value)).stat().st_size for value in references.values())
+    if total > MAX_PREVIEW_TRAJECTORY_BYTES:
+        raise ValueError(
+            f"The run's agent trajectories come to {total / 1e6:.1f} MB, and one HTML page holds at most "
+            f"{MAX_PREVIEW_TRAJECTORY_BYTES / 1e6:g} MB, so no page was written. The saved results are unchanged. "
+            f"Browse them, with every trajectory, using: ari serve {shlex.quote(str(output))}")
+    return {key: {"sha256": value["sha256"], "raw": _trajectory_bytes(value, output).decode("utf-8")}
+            for key, value in references.items()}
 
 
 def write_html_preview(
     output: Path, destination: Path, *, template: str | None = None, partial_evidence: Path | None = None
 ) -> dict:
-    """Write a dashboard snapshot with hash-verified stored ATIF inspection."""
-    data = build_index(output, partial_evidence=partial_evidence)
-    output = output.resolve()
-    data["snapshot_trajectories"] = _snapshot_trajectories(data, output)
+    """Write a self-contained page: the results with every hash-verified trajectory."""
     destination = destination.resolve()
+    if destination.exists():
+        raise ValueError(f"HTML preview already exists: {destination}")
+    data = build_index(output, partial_evidence=partial_evidence)
+    data["snapshot_trajectories"] = _snapshot_trajectories(data, output.resolve())
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         with destination.open("x", encoding="utf-8") as stream:
@@ -1441,26 +1507,16 @@ def create_viewer_app(output: Path, *, template: str | None = None, partial_evid
         return build_index(output, partial_evidence=partial_evidence)
 
     @app.get("/api/research/trajectories/{sha256}")
-    def saved_solver_trajectory(sha256: str):
+    def saved_trajectory(sha256: str):
         if not _HASH.fullmatch(sha256):
             raise HTTPException(status_code=404, detail="Unknown saved trajectory")
         data = build_index(output, partial_evidence=partial_evidence)
-        for session in data["sessions"]:
-            records = [
-                *session["baseline"],
-                *[record for candidate in session["candidates"] for record in candidate["evidence"]],
-            ]
-            for record in records:
-                for cell in record["cells"]:
-                    for trial_start in cell["trial_starts"]:
-                        for metadata in _attempt_trajectories(trial_start):
-                            if metadata.get("sha256") != sha256 or not metadata.get("saved_path"):
-                                continue
-                            source = _safe_child(output, metadata["saved_path"])
-                            raw = _read_bounded(source)
-                            if hashlib.sha256(raw).hexdigest() != sha256:
-                                raise HTTPException(status_code=409, detail="Saved trajectory changed")
-                            return Response(raw, media_type="application/json")
+        for metadata in _trajectory_references(data).values():
+            if metadata["sha256"] == sha256:
+                try:
+                    return Response(_trajectory_bytes(metadata, output), media_type="application/json")
+                except ValueError as exc:
+                    raise HTTPException(status_code=409, detail="Saved trajectory changed") from exc
         raise HTTPException(status_code=404, detail="Unknown saved trajectory")
 
     @app.get("/", response_class=HTMLResponse)

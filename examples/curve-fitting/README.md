@@ -47,7 +47,7 @@ The demo records the zero baseline, then the least-squares constant, line and
 quadratic, then a coefficient of 1000. The last one breaks a rule that the
 validity function decides, so it is recorded as invalid and never graded. The
 first grading builds the task's image; each one after that starts a grader
-container for about a second. Open `runs/curve-demo/viewer.html` to compare the
+container for about a second. Run `ari serve runs/curve-demo` to compare the
 candidates. Each evaluation saves `fit.svg`, a plot of the observations and the
 candidate's curve, and `residuals.json`, with every prediction and error.
 

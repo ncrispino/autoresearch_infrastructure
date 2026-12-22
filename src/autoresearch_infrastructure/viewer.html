@@ -121,6 +121,19 @@
     .outcome-bar > span { background: var(--outcome); }
     .version-outcomes { display: flex; flex-wrap: wrap; gap: .4rem; margin: 1rem 0; }
     .version-outcomes button { margin: 0; min-width: 2rem; background: transparent; border: 1px solid var(--outcome); border-top-width: 4px; }
+    .trace { border: 1px solid var(--line); border-radius: 6px; padding: .5rem .75rem; margin: .5rem 0; }
+    .trace > summary, .more > summary { cursor: pointer; overflow-wrap: anywhere; }
+    .more { margin: .4rem 0; color: var(--muted); }
+    .steps { list-style: none; margin: 0; padding: 0; }
+    .step { border-top: 1px solid var(--line); padding: .75rem 0; scroll-margin-top: 5rem; }
+    .step:focus { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .step h4, .call h5 { margin: 0 0 .4rem; font-size: 1em; overflow-wrap: anywhere; }
+    .step pre { margin: .3rem 0; padding: .5rem .75rem; }
+    .step > div > pre { font: inherit; }
+    .call { border-left: 3px solid var(--accent); padding-left: .75rem; margin: .75rem 0; }
+    .field { margin: .5rem 0 .2rem; color: var(--muted); }
+    .jumps { position: sticky; top: 0; background: var(--bg); padding: .3rem 0; max-height: 30vh; overflow-y: auto; }
+    .jumps button { padding: .2rem .5rem; margin: .15rem; }
     @media (max-width: 850px) { #progress { grid-template-columns: 1fr; } }
     @media (max-width: 450px) { body { padding: .75rem; } }
   </style>
@@ -135,7 +148,7 @@
   <main id="detail"></main>
   <script>
     const embedded = __RESEARCH_DATA__,
-      trajectories = embedded?.snapshot_trajectories || {};
+      embeddedText = new Map(Object.values(embedded?.snapshot_trajectories || {}).map(x => [x.sha256, x.raw]));
     const el = (tag, text) => {
       const n = document.createElement(tag);
       if (text !== undefined) n.textContent = text;
@@ -329,26 +342,261 @@
       wrap.append(metric, outcomes); target.append(wrap);
       update(); resizeProgress = update;
     }
-    function trace(metadata) {
-      const wrap = el("details");
-      wrap.append(
-        el(
-          "summary",
-          "ATIF trajectory · " +
-            (metadata.session_id ||
-              metadata.native_session_id ||
-              metadata.sha256 ||
-              "evidence"),
-        ),
-      );
-      const saved = trajectories[metadata.saved_key || metadata.viewer_url];
-      if (saved) wrap.append(el("pre", saved.raw));
-      else if (metadata.viewer_url) {
-        const a = el("a", "Open Harbor trajectory");
-        a.href = metadata.viewer_url;
-        wrap.append(a);
-      } else wrap.append(json(metadata));
+    // ---- Agent traces: ATIF shown as a transcript. The saved text itself is never changed.
+    const isObject = value => value !== null && typeof value === "object" && !Array.isArray(value);
+    const has = value => value !== undefined && value !== null &&
+      !(Array.isArray(value) && !value.length) && !(isObject(value) && !Object.keys(value).length);
+    const rest = (value, shown) => Object.fromEntries(
+      Object.entries(value).filter(([name, item]) => !shown.includes(name) && has(item)));
+    // The agent writes this text, so it only ever becomes text nodes.
+    async function traceText(metadata) {
+      const saved = embeddedText.get(metadata.sha256);
+      if (saved !== undefined) return saved;
+      if (embedded || !(metadata.saved_key || metadata.viewer_url)) return null;
+      const reply = await fetch("/api/research/trajectories/" + metadata.sha256);
+      const body = await reply.text();
+      if (reply.ok) return body;
+      let message = "HTTP " + reply.status;
+      try { message = JSON.parse(body).error || JSON.parse(body).detail || message; } catch {}
+      throw Error(message);
+    }
+    function disclosure(title, fill, className) {
+      const node = el("details");
+      if (className) node.className = className;
+      node.append(el("summary", title));
+      let filled = false;
+      node.addEventListener("toggle", () => {
+        if (node.open && !filled) { filled = true; fill(node); }
+      });
+      return node;
+    }
+    const LONG_TEXT = 3000, LONG_LINES = 40;
+    function textBlock(text) {
+      const pre = el("pre", text);
+      const lines = text.split("\n", LONG_LINES + 1);
+      if (text.length <= LONG_TEXT && lines.length <= LONG_LINES) return pre;
+      const short = lines.slice(0, LONG_LINES).join("\n").slice(0, LONG_TEXT) + "\n…";
+      const wrap = el("div"), button = el("button");
+      const show = full => {
+        pre.textContent = full ? text : short;
+        button.textContent = full ? "Show less" : `Show all ${text.length.toLocaleString()} characters`;
+        button.setAttribute("aria-expanded", full);
+        button.onclick = () => show(!full);
+      };
+      show(false);
+      wrap.append(pre, button);
       return wrap;
+    }
+    const valueBlock = value => textBlock(typeof value === "string" ? value : JSON.stringify(value, null, 2) ?? String(value));
+    function content(value) {
+      const wrap = el("div");
+      for (const part of Array.isArray(value) ? value : [value]) {
+        if (!has(part) || part === "") continue;
+        if (isObject(part) && part.type === "text" && typeof part.text === "string") wrap.append(textBlock(part.text));
+        else if (isObject(part) && ["image", "audio"].includes(part.type) && isObject(part.source))
+          wrap.append(el("p", `[${part.type} · ${part.source.media_type || "unknown type"} · ${part.source.path || "no path"}]`));
+        else wrap.append(valueBlock(part));
+      }
+      return wrap;
+    }
+    function moreFields(target, value, shown, title) {
+      const extra = rest(value, shown);
+      if (has(extra)) target.append(disclosure(title || "More fields", node => node.append(valueBlock(extra)), "more"));
+    }
+    // What a call does, judged by its name, or by its text when the tool is a shell. Used only for the jump links.
+    function callKind(call) {
+      const name = String(call.function_name || ""), text = JSON.stringify(call.arguments ?? "");
+      if (/record_candidate/i.test(name) || /mcp_proxy\.py\s+--call/.test(text)) return "submission";
+      if (/(edit|write|patch|str_?replace|create_?file)/i.test(name) && !/(stdin|todo|plan)/i.test(name)) return "edit";
+      if (/apply_patch|\*\*\* Begin Patch/.test(text)) return "edit";
+      return null;
+    }
+    function resultText(results) {
+      return results.map(({ result }) => typeof result.content === "string" ? result.content : JSON.stringify(result.content ?? "")).join("\n");
+    }
+    const submittedCandidate = text => text.match(/candidate_id\\*"\s*:\s*\\*"(candidate-\d{4,12})/)?.[1];
+    function pairResults(steps) {
+      const calls = new Map(), paired = new Map(), loose = new Map();
+      steps.forEach((step, index) => {
+        if (!isObject(step)) return;
+        const own = new Map();
+        for (const call of Array.isArray(step.tool_calls) ? step.tool_calls : []) {
+          if (!isObject(call)) continue;
+          paired.set(call, []);
+          if (has(call.tool_call_id) && !own.has(call.tool_call_id)) own.set(call.tool_call_id, call);
+        }
+        own.forEach((call, id) => calls.set(id, call));
+        const results = isObject(step.observation) && Array.isArray(step.observation.results) ? step.observation.results : [];
+        for (const result of results) {
+          const call = isObject(result) && has(result.source_call_id) ? calls.get(result.source_call_id) : null;
+          if (call) paired.get(call).push({ result, index });
+          else loose.set(step, [...(loose.get(step) || []), result]);
+        }
+      });
+      return { paired, loose };
+    }
+    function transcript(document_, focus) {
+      const wrap = el("div"); wrap.className = "transcript";
+      const agent = isObject(document_.agent) ? document_.agent : {};
+      const steps = Array.isArray(document_.steps) ? document_.steps : [];
+      wrap.append(el("p", [agent.name || "Unnamed agent", agent.version, agent.model_name,
+        steps.length + (steps.length === 1 ? " step" : " steps"), document_.schema_version].filter(has).join(" · ")));
+      moreFields(wrap, document_, ["steps", "subagent_trajectories"], "Session fields");
+      if (!steps.length) wrap.append(el("p", "This trajectory has no readable steps. The raw JSON shows what was saved."));
+      const jumps = { submission: [], edit: [] };
+      const { paired, loose } = pairResults(steps);
+      const list = el("ol"); list.className = "steps";
+      steps.forEach((step, index) => {
+        const item = el("li"); item.className = "step"; item.tabIndex = -1;
+        list.append(item);
+        if (!isObject(step) || !(has(step.source) || has(step.message) || has(step.tool_calls) || has(step.observation))) {
+          item.append(el("h4", `${index + 1} · unrecognized step`), valueBlock(step));
+          return;
+        }
+        const number = step.step_id ?? index + 1, role = typeof step.source === "string" ? step.source : "unknown role";
+        item.dataset.role = role;
+        item.append(el("h4", [number, role, step.model_name, step.timestamp, step.is_copied_context ? "copied context" : null]
+          .filter(has).join(" · ")));
+        if (has(step.reasoning_content))
+          item.append(disclosure("Reasoning", node => node.append(content(step.reasoning_content)), "more"));
+        if (has(step.message)) item.append(content(step.message));
+        const calls = has(step.tool_calls) ? Array.isArray(step.tool_calls) ? step.tool_calls : [step.tool_calls] : [];
+        for (const call of calls) {
+          const box = el("section"); box.className = "call";
+          item.append(box);
+          if (!isObject(call)) { box.append(el("h5", "Unrecognized tool call"), valueBlock(call)); continue; }
+          const results = paired.get(call) || [], kind = callKind(call);
+          const title = el("h5", "Tool: " + (call.function_name || "unnamed"));
+          if (has(call.tool_call_id)) { const id = el("span", " " + call.tool_call_id); id.className = "muted"; title.append(id); }
+          box.append(title);
+          if (isObject(call.arguments)) {
+            for (const [name, value] of Object.entries(call.arguments)) {
+              const label = el("p", name); label.className = "field"; box.append(label, valueBlock(value));
+            }
+          } else if (has(call.arguments)) box.append(valueBlock(call.arguments));
+          moreFields(box, call, ["tool_call_id", "function_name", "arguments"]);
+          for (const { result, index: from } of results) {
+            const label = el("p", "Result" + (from === index ? "" : ` (from step ${steps[from].step_id ?? from + 1})`));
+            label.className = "field"; box.append(label);
+            box.append(has(result.content) && result.content !== "" ? content(result.content) : el("p", "Empty result"));
+            moreFields(box, result, ["source_call_id", "content"]);
+          }
+          if (!results.length) box.append(el("p", "No result was recorded for this call."));
+          if (kind) jumps[kind].push({ item, number, candidate: kind === "submission" ? submittedCandidate(resultText(results)) : null,
+            name: call.function_name });
+        }
+        for (const result of loose.get(step) || []) {
+          const box = el("section"); box.className = "call"; item.append(box);
+          const known = isObject(result);
+          box.append(el("h5", known && has(result.source_call_id)
+            ? "Result for a call that is not in this trajectory: " + result.source_call_id : "Result with no tool call"));
+          box.append(content(known && has(result.content) ? result.content : result));
+          if (known && has(result.content)) moreFields(box, result, ["source_call_id", "content"]);
+        }
+        const observed = step.observation;
+        if (has(observed) && !(isObject(observed) && Array.isArray(observed.results))) item.append(el("h5", "Observation"), valueBlock(observed));
+        moreFields(item, step, ["step_id", "source", "model_name", "timestamp", "is_copied_context", "reasoning_content",
+          "message", "tool_calls", "observation"]);
+      });
+      const go = jump => { jump.item.scrollIntoView({ block: "start" }); jump.item.focus({ preventScroll: true }); };
+      const nav = el("nav"); nav.className = "jumps";
+      for (const [kind, title] of [["submission", "Submissions"], ["edit", "Edits"]]) {
+        if (!jumps[kind].length) continue;
+        const row = el("div"); row.append(el("span", title + ": "));
+        for (const jump of jumps[kind]) {
+          const button = el("button", "step " + jump.number + (kind === "submission" ? " → " + (jump.candidate || "not recorded") : ""));
+          button.title = jump.name || ""; button.onclick = () => go(jump); row.append(button);
+        }
+        nav.append(row);
+      }
+      if (nav.childNodes.length) wrap.append(nav);
+      wrap.append(list);
+      const nested = Array.isArray(document_.subagent_trajectories) ? document_.subagent_trajectories.filter(isObject) : [];
+      nested.forEach((sub, index) => wrap.append(disclosure(
+        "Subagent · " + (sub.trajectory_id || sub.session_id || index + 1), node => node.append(transcript(sub)))));
+      const target = focus && jumps.submission.find(jump => jump.candidate === focus);
+      if (target) setTimeout(() => go(target));
+      return wrap;
+    }
+    function trace(metadata, title, focus) {
+      const node = disclosure(title, async () => {
+        const status = el("p", "Loading…"); node.append(status);
+        let text;
+        try { text = await traceText(metadata); }
+        catch (error) {
+          status.textContent = "This trajectory could not be opened: " + error.message;
+          node.append(json(metadata)); return;
+        }
+        status.remove();
+        if (text === null) {
+          node.append(el("p", "The trajectory's text is not available here. This is its record:"), json(metadata)); return;
+        }
+        let parsed;
+        try { parsed = JSON.parse(text); } catch {}
+        const view = el("div"), toggle = el("button");
+        const show = raw => {
+          view.replaceChildren(raw ? el("pre", text) : transcript(parsed, focus));
+          toggle.textContent = raw ? "Show transcript" : "Show raw JSON";
+          toggle.onclick = () => show(!raw);
+        };
+        const record = disclosure("Evidence record", details => details.append(json(metadata)), "more");
+        if (isObject(parsed)) node.append(toggle);
+        else node.append(el("p", "This file is not a trajectory the viewer can lay out, so it is shown as saved."));
+        node.append(record, view);
+        show(!isObject(parsed));
+      }, "trace");
+      node.dataset.sha256 = metadata.sha256 || "";
+      return node;
+    }
+    const sessionsOf = s => s.researcher_sessions || [];
+    function sessionTitle(session) {
+      const submitted = session.submissions?.map(item => item.candidate_id || "an unnamed candidate");
+      return [session.number === null ? "Researcher session with no start record" : "Researcher session " + session.number,
+        session.status, session.parent_id ? "started from " + session.parent_id : null,
+        submitted ? submitted.length ? "submitted " + submitted.join(", ") : "submitted nothing" : "submissions not recorded",
+      ].filter(has).join(" · ");
+    }
+    function sessionTrace(session, focus) {
+      if (session.trajectory) return trace(session.trajectory, sessionTitle(session), focus);
+      return el("p", sessionTitle(session) + " · no trajectory was saved");
+    }
+    function researcherOverview(s, target) {
+      const sessions = sessionsOf(s);
+      if (!sessions.length) return;
+      const section = el("section"); section.id = "researcher-sessions";
+      section.append(el("h2", "Researcher sessions"), ...sessions.map(session => sessionTrace(session)));
+      target.append(section);
+    }
+    function agentTraces(s, c, index) {
+      const section = el("section"); section.id = "agent-traces";
+      const sessions = sessionsOf(s);
+      const mine = sessions.filter(x => x.submissions?.some(item => item.candidate_id === c.id));
+      const reviews = [], evaluations = [];
+      for (const e of c.evidence) {
+        const setup = c.evidence.length > 1 ? " · setup " + e.contract.slice(0, 8) : "";
+        if (e.validator_trajectory) reviews.push(trace(e.validator_trajectory, "Review · verdict " + (e.validity || "none") + setup));
+        for (const cell of e.cells) for (const a of cell.trial_starts) {
+          const where = `${cell.task} · ${cell.condition} · repeat ${cell.repeat} · attempt ${a.number} · ${a.status}${setup}`;
+          const seen = new Set();
+          for (const nested of a.solver_sessions || []) {
+            if (!nested.trajectory || seen.has(nested.trajectory.sha256)) continue;
+            seen.add(nested.trajectory.sha256);
+            evaluations.push(trace(nested.trajectory, `${where} · ${nested.role || "solver"} ${nested.session_id}`));
+          }
+          if (a.trajectory && !seen.has(a.trajectory.sha256)) evaluations.push(trace(a.trajectory, where));
+        }
+      }
+      if (!sessions.length && !reviews.length && !evaluations.length) return null;
+      section.append(el("h2", "Agent sessions"));
+      if (sessions.length) {
+        section.append(el("h3", "Researcher"));
+        if (mine.length) section.append(...mine.map(session => sessionTrace(session, c.id)));
+        else section.append(el("p", index === 0 && s.role === "research" ? "This is the starting version, so no researcher proposed it."
+          : "No session is recorded as submitting this candidate. All sessions are listed in the overview."));
+      }
+      if (reviews.length) section.append(el("h3", "Reviewer"), ...reviews);
+      if (evaluations.length) section.append(el("h3", `Evaluations (${evaluations.length})`), ...evaluations);
+      return section;
     }
     let data;
     function showCandidate(s, c) {
@@ -365,6 +613,8 @@
         ),
       );
       if (c.proposal) d.append(json(c.proposal));
+      const traces = agentTraces(s, c, s.candidates.indexOf(c));
+      if (traces) d.append(traces);
       const chooser = el("select");
       c.comparisons.forEach((x, i) => {
         const o = el("option", x.base_id + (x.is_parent ? " (parent)" : ""));
@@ -466,14 +716,9 @@
               json(attempt),
             );
             d.append(details);
-            if (a.trajectory) d.append(trace(a.trajectory));
-            for (const nested of a.solver_sessions || [])
-              if (nested.trajectory) d.append(trace(nested.trajectory));
           }
         }
-        if (e.validator_trajectory) d.append(trace(e.validator_trajectory));
       }
-      for (const t of s.researcher_trajectories || []) d.append(trace(t));
     }
     function showSession() {
       const s = data.sessions[document.querySelector("#session").value],
@@ -501,6 +746,7 @@
         );
         target.append(definitions);
       }
+      researcherOverview(s, target);
       const rows = s.candidates.map((c, index) => {
         const b = el("button", c.id);
         b.onclick = () => openCandidate(s, c);
@@ -575,7 +821,13 @@
     if (embedded) render(embedded);
     else
       fetch("/api/research")
-        .then((x) => x.json())
-        .then(render);
+        .then(async (x) => {
+          const body = await x.json();
+          if (!x.ok) throw Error(body.error || body.detail || "HTTP " + x.status);
+          return body;
+        })
+        .then(render)
+        .catch((error) => document.querySelector("#warnings")
+          .replaceChildren(el("p", "The run could not be read: " + error.message)));
   </script>
 </html>

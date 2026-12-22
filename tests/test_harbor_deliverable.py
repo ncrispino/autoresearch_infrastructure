@@ -113,16 +113,17 @@ def test_feedback_is_the_public_score_and_the_sealed_score_stays_in_private_evid
 
     assert [(entry["candidate_id"], entry["rewards"]) for entry in sealed_rewards(tmp_path / "run")] == [
         ("candidate-0001", {"reward": 0.123456}), ("candidate-0002", {"reward": 0.123456})]
+    from autoresearch_infrastructure.viewer import build_index, write_html_preview
+
     # Nothing a researcher can read, and nothing a person shares, holds the sealed score or a grader log.
     root = tmp_path / "run/research/sessions/research"
+    write_html_preview(tmp_path / "run/research", tmp_path / "run/viewer.html")
     public = [tmp_path / "run/summary.json", tmp_path / "run/viewer.html", *(root / "history").rglob("*")]
     text = "".join(path.read_text(errors="replace") for path in public if path.is_file())
     assert "0.123456" not in text and "hidden" not in text
     assert "0.123456" in "".join(path.read_text() for path in (root / "private").rglob("sealed.json"))
 
     # The results page says a sealed score exists, and shows nothing of it.
-    from autoresearch_infrastructure.viewer import build_index
-
     index = json.dumps(build_index(tmp_path / "run/research"))
     assert '"sealed_recorded": true' in index and "0.123456" not in index
 

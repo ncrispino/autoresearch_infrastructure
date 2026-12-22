@@ -212,7 +212,7 @@ def test_record_evaluates_manual_edits_without_agents(example):
         with pytest.raises(ValueError, match=r"needs a \[researcher\]"):
             launch.run_researchers(run)
     assert json.loads((example.output / "summary.json").read_text()) == rejected
-    assert Path(rejected["viewer"]).read_text().startswith("<!")
+    assert not (example.output / "viewer.html").exists()  # exporting a page is a separate command
 
 
 def test_researchers_propose_from_the_selected_candidate_until_starts_run_out(example, monkeypatch):

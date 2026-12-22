@@ -116,7 +116,7 @@ One command opens any task:
 ari check  <task> --output <dir>   # open the task and print its budget; starts nothing
 ari record <task> --output <dir>   # save your own edits as a candidate and grade it
 ari run    <task> --output <dir>   # grade the baseline, then let researchers propose
-ari view   <dir> --html <file>     # export the results as one page
+ari serve  <dir>                   # browse the results in a web browser
 ```
 
 `<task>` is a directory containing `task.py`. The settings default to the
@@ -306,12 +306,12 @@ starts.json    the agent starts used so far
 context/       read-only material the researcher was given
 research/      every candidate: its files, diff, review and measurements
 summary.json   the outcome of the last run
-viewer.html    the results as one page
 ```
 
-The page charts each metric by candidate and shows how many proposals were
-valid. Select a candidate to see its files, its diff from its parent, the
-review, the measurements, and the agents' own trajectories.
+`ari serve <dir>` opens these results in a web browser. The page charts each
+metric by candidate and shows how many proposals were valid. Select a candidate to see its files, its diff from its parent, the
+review, the measurements, and transcripts of the agents' sessions. To keep or send
+one self-contained page, run `ari view <dir> --html <file>`.
 
 Integrations can register any validated Harbor `Trajectory` with
 `publish_atif`, then serve its jobs directory through

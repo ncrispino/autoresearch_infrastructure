@@ -56,7 +56,6 @@
     <text class="mono">
       <tspan x="34" y="103">research/</tspan><tspan x="160" class="note">every candidate</tspan>
       <tspan x="34" y="127">summary.json</tspan><tspan x="160" class="note">the outcome</tspan>
-      <tspan x="34" y="151">viewer.html</tspan><tspan x="160" class="note">a results page</tspan>
     </text>
   </g>
 

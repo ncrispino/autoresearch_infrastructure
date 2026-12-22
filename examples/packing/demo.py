@@ -33,7 +33,7 @@ def main(argv=None):
                   "feasible" if evidence.get("feasible") else "not selectable")
         summary = run.save(run.summary("completed"))
     print("Selected:", summary["selected"])
-    print("Viewer:", summary["viewer"])
+    print("Browse: ari serve", summary["output"])
     return summary
 
 
