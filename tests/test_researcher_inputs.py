@@ -476,10 +476,10 @@ def test_compose_cannot_loosen_isolation_or_hide_an_image(tmp_path, compose, mes
         harbor_environment.load(harbor_task(tmp_path, compose=compose))
 
 
-def test_providers_other_than_local_docker_are_refused(tmp_path):
+def test_an_environment_that_asks_for_a_tpu_is_refused(tmp_path):
     from autoresearch_infrastructure import harbor_environment
 
-    with pytest.raises(ValueError, match="local Docker"):
+    with pytest.raises(ValueError, match="cannot provide .*tpu"):
         harbor_environment.load(harbor_task(tmp_path, table='[environment.tpu]\ntype = "v5e"\ntopology = "2x2"\n'))
 
 

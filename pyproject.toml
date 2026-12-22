@@ -13,6 +13,7 @@ dependencies = []
 
 [project.optional-dependencies]
 harbor = ["harbor==0.24.0"]
+modal = ["harbor[modal]==0.24.0"]
 test = ["pytest>=9,<10", "ruff>=0.15"]
 
 [project.scripts]

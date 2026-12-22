@@ -6,6 +6,7 @@ import asyncio
 import math
 import threading
 import time
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -70,13 +71,15 @@ def trial_timings(result) -> dict:
     }
 
 
-def run_trial(config, artifacts: Path, ledger, *, mapping=None, extra_metrics=None, metadata=None) -> Evaluation:
+def run_trial(config, artifacts: Path, ledger, *, mapping=None, extra_metrics=None, metadata=None,
+              alone=True) -> Evaluation:
     """Run the trial in ``config`` and return its measurement.
 
     One ``solver_trial`` start is charged before the trial begins and is kept
     whatever happens. A trial that Harbor could not finish raises, which leaves
     the evaluation incomplete; a finished trial with a low reward is a
     measurement. ``extra_metrics(result)`` may add metrics read from the result.
+    ``alone`` makes trials in this process take turns, as local Docker needs.
     """
     from harbor.trial.trial import Trial
 
@@ -90,7 +93,7 @@ def run_trial(config, artifacts: Path, ledger, *, mapping=None, extra_metrics=No
     started = time.monotonic()
     status, cost, timing = "failed", None, None
     try:
-        with _TRIAL_LOCK:
+        with _TRIAL_LOCK if alone else nullcontext():
             result = asyncio.run(execute())
         cost = result.agent_result.cost_usd if result.agent_result else None
         timing = {"end_to_end_seconds": time.monotonic() - started, **trial_timings(result)}

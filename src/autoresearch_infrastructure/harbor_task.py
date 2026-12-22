@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import shutil
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
@@ -44,9 +45,14 @@ class HarborTaskEvaluator:
 
     ``task.toml`` and Compose configuration can never change. Each evaluation
     costs one ``solver_trial`` start from ``ledger``.
+
+    ``sandbox`` is a ``Sandbox`` to run the trials in instead of local Docker.
+    The provider's isolation then replaces the read-only container, and trials
+    may run at the same time.
     """
 
-    def __init__(self, *, tasks, agent, ledger: StartLedger, editable=None, metrics=None):
+    def __init__(self, *, tasks, agent, ledger: StartLedger, editable=None, metrics=None,
+                 sandbox=None):
         from harbor.agents.factory import AgentFactory
         from harbor.models.task.config import TaskConfig
         from harbor.models.trial.config import AgentConfig
@@ -88,6 +94,10 @@ class HarborTaskEvaluator:
                         raise ValueError("Editable files must be existing task files outside runtime configuration")
         self.metrics = reward_mapping(metrics)
         self.ledger = ledger
+        self.sandbox = sandbox
+        for config in self.configs.values() if sandbox is not None else ():
+            if config.environment.docker_image is not None:
+                sandbox.require_image(config.environment.docker_image, "A Harbor task")
 
     def _protected(self, name):
         return (name == "task.toml" or name == "environment/docker-compose.yaml"
@@ -103,6 +113,7 @@ class HarborTaskEvaluator:
             "agent": self.agent.model_dump(mode="json"), "editable": self.editable,
             "metrics": None if self.metrics is None else {m.name: key for m, key in self.metrics.items()},
             "allocation": self.ledger.identity_hash, "limits": self.ledger.limits,
+            **({"sandbox": asdict(self.sandbox)} if self.sandbox is not None else {}),
         }
 
     def seed(self, destination: Path) -> Path:
@@ -171,7 +182,7 @@ class HarborTaskEvaluator:
         return destination
 
     def __call__(self, candidate, context):
-        from harbor.models.trial.config import EnvironmentConfig, TaskConfig, TrialConfig
+        from harbor.models.trial.config import TaskConfig, TrialConfig
 
         context.artifacts.mkdir(parents=True, exist_ok=True)
         task = self.prepare_task(candidate, context.task, context.artifacts / "task")
@@ -182,6 +193,32 @@ class HarborTaskEvaluator:
         )
         if environment_changed and not (task / "environment/Dockerfile").is_file():
             raise ValueError("Environment changes need a Dockerfile to rebuild the task image")
+        if self.sandbox is not None:
+            where = self.sandbox.harbor_config(force_build=environment_changed)
+        else:
+            where = self._local(environment, environment_changed, context.artifacts)
+        config = TrialConfig(
+            task=TaskConfig(path=task),
+            trial_name="evaluation-" + uuid4().hex[:12],
+            trials_dir=context.artifacts / "harbor-jobs",
+            agent=self.agent.model_copy(deep=True),
+            environment=where,
+        )
+        write_json(context.artifacts / "task-source.json", {
+            "baseline_hash": self.task_hashes[context.task], "candidate_hash": context.candidate_hash,
+            "materialized_hash": evidence_digest(task, max_total_bytes=100_000_000),
+        })
+        return run_trial(
+            config, context.artifacts, self.ledger, mapping=self.metrics,
+            metadata={"baseline_hash": self.task_hashes[context.task], "fidelity": context.condition},
+            alone=self.sandbox is None,
+        )
+
+    @staticmethod
+    def _local(environment, environment_changed, artifacts):
+        """Local Docker, with the overlay that locks the task's container down."""
+        from harbor.models.trial.config import EnvironmentConfig
+
         # The root filesystem is read-only. Named volumes copy the image's working
         # directory and home so the trial can write there and nowhere on the host.
         service = {
@@ -193,26 +230,12 @@ class HarborTaskEvaluator:
         }
         if environment_changed or environment.docker_image is None:
             service["build"] = {"network": "none"}
-        overlay = context.artifacts / "isolation.json"
+        overlay = artifacts / "isolation.json"
         write_json(overlay, {"services": {"main": service}, "volumes": {"ari-work": {}, "ari-home": {}}})
         offline = environment.resolve_baseline().network_mode == "no-network"
-        config = TrialConfig(
-            task=TaskConfig(path=task),
-            trial_name="evaluation-" + uuid4().hex[:12],
-            trials_dir=context.artifacts / "harbor-jobs",
-            agent=self.agent.model_copy(deep=True),
-            environment=EnvironmentConfig(
-                # Changed environment files force a rebuild, so a cached image
-                # cannot silently ignore the proposal.
-                type="docker", force_build=environment_changed, extra_docker_compose=[overlay],
-                import_path=OFFLINE_ENVIRONMENT if offline else None,
-            ),
-        )
-        write_json(context.artifacts / "task-source.json", {
-            "baseline_hash": self.task_hashes[context.task], "candidate_hash": context.candidate_hash,
-            "materialized_hash": evidence_digest(task, max_total_bytes=100_000_000),
-        })
-        return run_trial(
-            config, context.artifacts, self.ledger, mapping=self.metrics,
-            metadata={"baseline_hash": self.task_hashes[context.task], "fidelity": context.condition},
+        return EnvironmentConfig(
+            # Changed environment files force a rebuild, so a cached image
+            # cannot silently ignore the proposal.
+            type="docker", force_build=environment_changed, extra_docker_compose=[overlay],
+            import_path=OFFLINE_ENVIRONMENT if offline else None,
         )

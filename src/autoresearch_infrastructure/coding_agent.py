@@ -38,9 +38,10 @@ class CodingAgent:
     container image that has what the agent needs to run. ``environment`` is a
     ``HarborEnvironment`` to use instead of ``image``. ``candidate_at`` is a
     second container path at which the candidate directory is also mounted.
+    ``sandbox`` is a ``Sandbox`` to run in instead of local Docker.
     """
 
-    def __init__(self, *, agent, image=None, environment=None, candidate_at=None):
+    def __init__(self, *, agent, image=None, environment=None, candidate_at=None, sandbox=None):
         self.agent = native_agent_config(agent, default_timeout=600, researcher=True,
                                          max_timeout=RESEARCHER_MAX_TIMEOUT)
         if (image is None) == (environment is None):
@@ -48,6 +49,9 @@ class CodingAgent:
         self.image = immutable_image(image, "A researcher") if image is not None else None
         self.environment = environment
         self.candidate_at = candidate_at
+        self.sandbox = sandbox
+        if sandbox is not None and self.image is not None:
+            sandbox.require_image(self.image, "A researcher")
 
     def run(
         self,
@@ -71,6 +75,7 @@ class CodingAgent:
             agent=self.agent, image=self.image, environment=self.environment, instruction=prompt,
             workspace=workspace, evidence=evidence, readonly=readonly or {}, recorder=recorder,
             role=role, jobs_root=jobs_root or evidence / "harbor-jobs", candidate_at=self.candidate_at,
+            sandbox=self.sandbox,
         )
         if trial.exception_info is not None:
             raise RuntimeError("Native Harbor researcher failed: " + trial.exception_info.exception_type)

@@ -38,7 +38,7 @@ from .persistence import digest, write_json
 from .source_tree import task_context_digest
 
 _RESERVED = {"workdir", "skills_dir"}
-_UNSUPPORTED = {"tpu"}  # needs a provider other than local Docker
+_UNSUPPORTED = {"tpu"}  # local Docker has none, and no other provider has been tried
 _RESERVED_FILES = {"isolation.json"}
 _PINNED = re.compile(r"(?:[^@\s]+@)?sha256:[0-9a-f]{64}")
 # Compose keys that would undo ARI's isolation or bypass its mounts.
@@ -107,8 +107,7 @@ def load(directory: Path) -> HarborEnvironment:
     if set(table) & _RESERVED:
         raise ValueError(f"ARI sets {sorted(_RESERVED)}; remove them from [environment]")
     if set(table) & _UNSUPPORTED:
-        raise ValueError(f"ARI runs agents on Harbor's local Docker backend, which cannot provide "
-                         f"{sorted(set(table) & _UNSUPPORTED)}")
+        raise ValueError(f"ARI cannot provide {sorted(set(table) & _UNSUPPORTED)} to an agent")
     config = EnvironmentConfig.model_validate(table).model_dump(mode="json", exclude_none=True)
     if config.get("os", "linux") != "linux":
         raise ValueError("An agent environment must be a Linux container")
@@ -155,7 +154,7 @@ def stage(environment: HarborEnvironment, target: Path) -> Path:
     return target
 
 
-def prepare(environment: HarborEnvironment) -> dict:
+def prepare(environment: HarborEnvironment, sandbox=None) -> dict:
     """Build or resolve the images once and record their identities.
 
     The main image is built from the Dockerfile with ``docker build`` and
@@ -163,8 +162,22 @@ def prepare(environment: HarborEnvironment) -> dict:
     Sidecars are pinned images, so their references are their identities. A
     run reuses the recorded image; if it is gone, preparing again would build a
     possibly different image, so that is refused.
+
+    With a remote ``sandbox`` nothing is built here. The provider builds the
+    Dockerfile, so ``main`` is None unless the image is prebuilt, and the
+    record identifies the definition rather than an image.
     """
     prepared = environment.prepared()
+    if sandbox is not None:
+        main = environment.config.get("docker_image")
+        if main is not None:
+            sandbox.require_image(main, "An agent environment")
+        if prepared is None:
+            prepared = {"definition": environment.identity, "main": main, "built": False,
+                        "sidecars": environment.sidecars}
+            if environment.record is not None:
+                write_json(environment.record, prepared)
+        return prepared
     if prepared is not None:
         if not _image_present(prepared["main"]):
             raise ValueError(f"The prepared image {prepared['main']} is no longer available; "
@@ -188,9 +201,12 @@ def prepare(environment: HarborEnvironment) -> dict:
     return prepared
 
 
-def runtime(environment: HarborEnvironment, target: Path) -> dict:
+def runtime(environment: HarborEnvironment, target: Path, sandbox=None) -> dict:
     """Write the files a start's Harbor task needs and return its ``[environment]`` settings."""
-    prepared = prepare(environment)
+    prepared = prepare(environment, sandbox)
+    if sandbox is not None and environment.files is not None and prepared["main"] is None:
+        shutil.copytree(environment.files, target)  # with the Dockerfile, for the provider to build
+        return {"cpus": 1, "memory_mb": 4096, **environment.config}
     if environment.files is not None:
         shutil.copytree(environment.files, target, ignore=shutil.ignore_patterns("Dockerfile"))
     else:

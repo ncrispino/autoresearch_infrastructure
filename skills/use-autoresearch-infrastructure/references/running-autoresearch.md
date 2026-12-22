@@ -21,6 +21,7 @@ Run settings have four tables:
 | `[researcher]` | The agent that proposes candidates. Leave it out to propose them yourself with `ari record`. |
 | `[reviewer]` | The agent that judges each candidate against the task's instructions |
 | `[task]` | Values the task reads, such as the solver in `[task.solver]` |
+| `[sandbox]` | Where containers run instead of local Docker, such as `type = "modal"` |
 
 ## Where each part runs
 
@@ -152,7 +153,10 @@ ari prepare <task-directory> --output <run-directory>
 ```
 
 It records the image IDs it built or resolved in `prepared/` inside the run
-directory, and every start uses exactly those. Agents run on local Docker only.
+directory, and every start uses exactly those. Containers run on
+local Docker unless `run.toml` has a `[sandbox]` table, such as `type = "modal"`.
+Images must then be named as `repository@sha256:...` or built by the provider
+from the Dockerfile; read [Sandboxes](../../../reference.md#sandboxes) first.
 
 ## Credentials
 

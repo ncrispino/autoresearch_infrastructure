@@ -16,6 +16,7 @@ from .inputs import Environment, Memory, ResearcherInputs, Start, present
 from .instructions import Instructions
 from .research import EvaluationArtifact, Research
 from .review import LLMValidity
+from .sandbox import Sandbox
 from .task import Run, RunSettings, Task
 
 __all__ = [
@@ -42,6 +43,7 @@ __all__ = [
     "Run",
     "Start",
     "RunSettings",
+    "Sandbox",
     "Task",
     "Validity",
     "ValidityContext",

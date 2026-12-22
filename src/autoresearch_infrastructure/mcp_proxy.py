@@ -1,7 +1,8 @@
 """The researcher's client for ``record_candidate``, copied into its container.
 
 Run with no arguments it is an MCP stdio server that forwards the tool to the
-controller's socket. Run with ``--call FILE`` it sends the arguments in FILE once
+controller's socket, or, in a remote sandbox that no socket reaches, to a request
+file that the controller collects. Run with ``--call FILE`` it sends the arguments in FILE once
 and prints the reply. It uses the standard library only.
 """
 
@@ -12,6 +13,8 @@ import json
 import os
 import socket
 import sys
+import time
+import uuid
 from pathlib import Path
 
 
@@ -37,6 +40,9 @@ def _tool():
 
 
 def _call_controller(arguments: dict) -> dict:
+    requests = os.environ.get("AUTORESEARCH_REQUESTS")
+    if requests:
+        return _call_by_file(Path(requests), arguments)
     target = os.environ.get("AUTORESEARCH_SOCKET")
     if not target:
         raise RuntimeError("AUTORESEARCH_SOCKET is not configured")
@@ -49,6 +55,21 @@ def _call_controller(arguments: dict) -> dict:
     if not line or len(line) > 8_000_000:
         raise RuntimeError("Candidate controller returned no bounded response")
     value = json.loads(line)
+    if not isinstance(value, dict):
+        raise RuntimeError("Candidate controller returned an invalid response")
+    return value
+
+
+def _call_by_file(directory: Path, arguments: dict) -> dict:
+    """Leave the request in a file and wait for the controller's reply beside it, for as long as it takes."""
+    name = uuid.uuid4().hex
+    partial, reply = directory / f"{name}.writing", directory / f"{name}.reply"
+    partial.write_text(json.dumps({"name": "record_candidate", "arguments": arguments}), encoding="utf-8")
+    partial.rename(directory / f"{name}.request")  # it appears whole or not at all
+    while not reply.is_file():
+        time.sleep(0.2)
+    value = json.loads(reply.read_text(encoding="utf-8"))
+    reply.unlink()
     if not isinstance(value, dict):
         raise RuntimeError("Candidate controller returned an invalid response")
     return value

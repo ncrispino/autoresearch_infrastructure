@@ -15,6 +15,7 @@ from .api import Limits, Metric, Objective
 from .inputs import Environment, Memory
 from .instructions import Instructions
 from .ledger import StartLedger
+from .sandbox import Sandbox
 
 _LIMITS = {
     "candidates": "max_candidates",
@@ -170,6 +171,10 @@ class RunSettings:
         selectable, and starts researchers from it.
     ``[task]``
         Values the task reads, such as the solver it evaluates.
+    ``[sandbox]``
+        Where containers run, when not on local Docker: ``type`` is any Harbor
+        environment type, such as ``"modal"``, and ``[sandbox.kwargs]`` its
+        options. See ``ari.Sandbox``.
 
     Agent starts follow from the limits: one reviewer start for each candidate,
     and one researcher start for each candidate after the baseline. Verdict
@@ -181,6 +186,7 @@ class RunSettings:
     reviewer: dict | None = None
     task: dict = field(default_factory=dict)
     review: dict = field(default_factory=lambda: dict(_REVIEW))
+    sandbox: Sandbox | None = None
 
     @classmethod
     def load(cls, path: Path) -> RunSettings:
@@ -188,7 +194,7 @@ class RunSettings:
 
     @classmethod
     def parse(cls, data: dict) -> RunSettings:
-        tables = {"limits", "researcher", "reviewer", "review", "task"}
+        tables = {"limits", "researcher", "reviewer", "review", "task", "sandbox"}
         if set(data) - tables:
             raise ValueError(f"Run settings accept only {sorted(tables)}; found {sorted(set(data) - tables)}")
         limits = data.get("limits", {})
@@ -212,7 +218,8 @@ class RunSettings:
             raise ValueError("The reviewer defaults to the researcher's agent, whose timeout is over the "
                              "reviewer's 7200 seconds. Add a [reviewer] table with its own timeout")
         return cls(Limits(**fields), researcher, reviewer, dict(data.get("task", {})),
-                   _review(data.get("review", {}), reviewer))
+                   _review(data.get("review", {}), reviewer),
+                   Sandbox.parse(data["sandbox"]) if "sandbox" in data else None)
 
     @property
     def repeats(self) -> int:
@@ -279,6 +286,11 @@ class Run:
         self.directory = Path(directory) if directory is not None else Path.cwd()
         self._identity = identity if identity is not None else settings.identity()
         self._ledger: StartLedger | None = None
+
+    @property
+    def sandbox(self) -> Sandbox:
+        """Where this run's containers go, for an evaluator that starts its own: ``run.sandbox.run(...)``."""
+        return self.settings.sandbox or Sandbox(type="docker")
 
     def starts(self, **more: int) -> StartLedger | None:
         """The ledger that counts this run's starts.

@@ -85,7 +85,7 @@ with the Harbor task's grader as the evaluator.
 
 ## Run settings
 
-Run settings are one TOML file, `run.toml`, with five tables and no others:
+Run settings are one TOML file, `run.toml`, with six tables and no others:
 
 | Table | Contents |
 | --- | --- |
@@ -94,6 +94,7 @@ Run settings are one TOML file, `run.toml`, with five tables and no others:
 | `[reviewer]` | The Harbor agent that judges each candidate against the task's instructions. Leave it out to use the researcher's agent. |
 | `[review]` | How review goes, when review is on. The keys are listed below. |
 | `[task]` | Values the task reads from `run.settings.task`. `[task.solver]` is the solver: the agent being evaluated, in tasks that evaluate one. |
+| `[sandbox]` | Where containers run, when not on local Docker. See [Sandboxes](#sandboxes). |
 
 | `[limits]` key | Default | Meaning |
 | --- | --- | --- |
@@ -129,6 +130,65 @@ that supports MCP servers and ATIF trajectories. Credentials and agent options
 use Harbor's own configuration. The
 [curve-fitting settings](examples/curve-fitting/run.toml) are a complete example
 with agents, and [local.toml](examples/curve-fitting/local.toml) is one without.
+
+### Sandboxes
+
+By default every container runs on local Docker. A `[sandbox]` table moves them
+to any environment Harbor supports, such as Modal:
+
+```toml
+[sandbox]
+type = "modal"
+
+[sandbox.kwargs]                # optional; passed to Harbor's environment as they are
+app_name = "my-study"
+sandbox_timeout_secs = 14400
+```
+
+| `[sandbox]` key | Meaning |
+| --- | --- |
+| `type` | A Harbor environment type: `modal`, `daytona`, `e2b`, `runloop` and others. `docker` is the default. |
+| `import_path` | An environment class of your own, as `"module:Class"`, instead of `type`. |
+| `kwargs` | That environment's options, as `--ek` gives them to Harbor. They are saved in `plan.json`, so write no secrets here. |
+| `cpu_enforcement_policy`, `memory_enforcement_policy` | As in a Harbor job. |
+
+For Modal, install the package's `modal` extra and sign in with `modal token
+new`, or set `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET`. For another provider,
+install Harbor's extra for it, such as `harbor[daytona]==0.24.0`. `ari prepare`
+and `ari run` check the package, the credentials and the options first, so a
+missing one costs no start. `ari check` does not.
+
+These run in the sandbox: the researcher, the reviewer, the graders of
+`harbor_deliverable`, the trials of `harbor_task_files`, and anything your own
+evaluator starts with `run.sandbox.run(...)`. `harbor_harness` still runs its
+solver sessions on local Docker and refuses a `[sandbox]`. The controller, the
+ledger and Python evaluators stay on the host.
+
+What differs from local Docker:
+
+- **Images.** A provider cannot use an image that only your machine has. Give
+  `--image`, `[task] image` and `[task] grader_image` as
+  `repository@sha256:...`, or let the provider build the task's Dockerfile.
+  Images need `tar`, `gzip` and `bash`, and the researcher's needs `python`.
+- **Builds.** ARI records the digest of the Dockerfile and its files, not of a
+  built image. The provider may build it again during a run, so a Dockerfile
+  that downloads unpinned packages can change. Use a pushed image to rule that out.
+- **Files.** Nothing is mounted. Inputs are uploaded, and the workspace is
+  downloaded at each submission and at the end. A session can edit its copy
+  of `/history` or a grader its copy of the candidate; the originals do not
+  change. Links that point outside the workspace are not downloaded.
+  `sandbox.json` in the start's evidence lists them, with any connection errors.
+- **Isolation.** It is the provider's. ARI's read-only root filesystem, dropped
+  capabilities and process limit do not apply, and an agent is usually root in its
+  own container. Graders still have no network unless `network=True`.
+  `capabilities` cannot be set.
+- **CPUs.** The task's request is not compared with this machine.
+- **Leftovers.** If `ari` is killed, a container may run until the provider's own
+  limit, which Harbor sets to 24 hours on Modal. Lower it with
+  `sandbox_timeout_secs`, but keep it longer than a researcher's session.
+
+The sandbox is part of what makes results comparable, so `ari extend` refuses a
+different one.
 
 ## Commands
 
@@ -591,6 +651,28 @@ If the evaluator raises, the evaluation is recorded as missing and still counts
 against the evaluation limit. Files in `context.artifacts` are hashed and saved with
 the result.
 
+To run something untrusted, such as the candidate's own code, start a container
+from the evaluator. `run.sandbox` is the run's sandbox, or local Docker without one:
+
+```python
+def task(run):
+    def evaluate(candidate, context):
+        result = run.sandbox.run(
+            "python /app/solution/main.py > /app/out/answer.txt",
+            image="python@sha256:...",                    # or build="directory-with-a-Dockerfile"
+            upload={candidate: "/app/solution"},
+            directories=["/app/out"],
+            download={"/app/out": context.artifacts / "out"},
+            resources={"cpus": 2, "memory_mb": 4096},     # a Harbor [environment] table's fields
+            timeout=300,
+        )
+        ...
+```
+
+It returns `return_code`, `stdout` and `stderr`, and always deletes the
+container. A command that runs past `timeout` raises `SandboxTimeout`.
+It needs the `harbor` extra.
+
 ### Repeats
 
 Set `repeats` in `[limits]` when measuring the same candidate twice can give
@@ -718,9 +800,10 @@ The two that start a solver do the following:
 - They build each Harbor task's image from its Dockerfile. To use a prepared
   image, write `image = "sha256:..."` under `[task]`.
 
-They need Docker and the `harbor` extra, which installs Harbor 0.24.0.
-`harbor_deliverable` needs Docker to grade, and the `harbor` extra only when
-the settings name a researcher or a reviewer.
+They need the `harbor` extra, which installs Harbor 0.24.0, and Docker or, except
+for `harbor_harness`, a [sandbox](#sandboxes).
+`harbor_deliverable` needs Docker or a sandbox to grade, and the `harbor` extra only when
+the settings name a researcher, a reviewer or a sandbox.
 
 ### Improve a Harbor task's deliverable
 
@@ -1401,9 +1484,9 @@ An environment goes through three stages:
    services, wait for health checks, set up the agent, run it, then delete
    everything with its volumes.
 
-Agents run on Harbor's local Docker backend. Submission uses a host socket and
-bind mounts, which remote Harbor providers do not offer, so a definition that
-needs another provider, such as a TPU, is refused.
+With a [sandbox](#sandboxes), nothing is built or pulled here. `prepare` records
+the definition's digest and any prebuilt image, and the provider builds the
+Dockerfile when a start needs it. A definition that asks for a TPU is refused.
 
 The reviewer runs in `--reviewer-image`, in `--image`, or in its own
 `review_environment`, a Harbor task directory prepared the same way. Changing
@@ -1497,6 +1580,9 @@ The viewer reads saved results. It does not evaluate anything or change a run.
 | The solver of a `HarborTaskEvaluator` | The Harbor task's container | Read-only root filesystem, all capabilities dropped, no new privileges. A Harbor task that declares no network keeps that policy. |
 | A candidate solver program | A separate container | No network, read-only and unprivileged. It has no provider key, grader, controller state or Docker socket. |
 
+This table describes local Docker. With a `[sandbox]`, the provider's isolation
+replaces the container settings; see [Sandboxes](#sandboxes).
+
 The Docker socket and the ledger are never mounted into a container. A researcher
 can write only its workspace. Credentials that an agent needs are passed into its
 container, and any process in that container can read them.
@@ -1525,6 +1611,12 @@ real grader containers, with a grader built from its own directory, and builds
 the derived agent environment to confirm the grader's files are absent from it.
 It needs only `COEVOLUTION_DOCKER_TESTS=1` and pulls a small pinned image. It
 does not start an agent in that environment.
+
+`tests/test_sandbox.py` runs real Harbor jobs in a fixture environment that, like
+a remote provider, mounts nothing. It also drives Harbor's Modal environment with
+Modal's SDK replaced. One test uses a real Modal sandbox and costs a few cents:
+set `ARI_MODAL_TESTS=1` and `ARI_MODAL_TEST_IMAGE=python@sha256:...`, with Modal
+credentials.
 
 `npm run test:viewer -- PATH_TO_PACKING_HTML` and
 `npm run test:progress -- PATH_TO_HTML` drive the viewer in Chromium. They need

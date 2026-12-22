@@ -163,6 +163,8 @@ def open_run(task_path: Path, settings_path: Path | None, output: Path, image: s
         for value in (image, reviewer_image):
             if value is not None:
                 immutable_image(value, "A run with agents")
+                if settings.sandbox is not None:
+                    settings.sandbox.require_image(value, "A run with agents")
     output = Path(output).resolve()
     receipt = output / "plan.json"
     saved = json.loads(receipt.read_text()) if receipt.exists() else None
@@ -379,6 +381,7 @@ def _evaluation_plan(plan: dict) -> dict:
         "review_environment": plan.get("review_environment"),
         "reviewer": settings["reviewer"],
         "task": settings["task"],
+        "sandbox": settings.get("sandbox"),
         "instructions": plan["instructions"],
         "context": plan["context"],
         "runtime": plan["runtime"],
@@ -501,6 +504,7 @@ def _validity(task: Task, inputs: ResearcherInputs, settings: RunSettings, image
         return LLMValidity(rules, agent=settings.reviewer, image=None if environment else image,
                            environment=environment, ledger=ledger,
                            context={TASK_SPECIFICATION: instructions}, precheck=task.validity,
+                           sandbox=settings.sandbox,
                            verdict_retries=settings.review["verdict_retries"])
     return task.validity or _unchecked
 
@@ -525,9 +529,12 @@ def prepare_run(run: OpenRun) -> dict:
 
 
 def _prepare(run: OpenRun) -> None:
+    sandbox = run.settings.sandbox
+    if sandbox is not None:
+        sandbox.check()  # a missing package or credential costs no candidate or start
     for environment in (run.environment, run.review_environment):
         if environment is not None:
-            harbor_environment.prepare(environment)
+            harbor_environment.prepare(environment, sandbox)
     # An evaluator that needs images or checks of its own, such as a Harbor grader, does them now,
     # so a failure costs no candidate or start.
     prepare = getattr(run.task.evaluator, "prepare", None)
@@ -570,6 +577,8 @@ def run_researchers(run: OpenRun) -> dict:
     where = {"image": run.image} if run.environment is None else {"environment": run.environment}
     if run.task.environment.candidate_at is not None:
         where["candidate_at"] = run.task.environment.candidate_at
+    if settings.sandbox is not None:
+        where["sandbox"] = settings.sandbox
     # The task's own limit applies unless the settings give one.
     researcher = {**settings.researcher, "override_timeout_sec": settings.researcher.get("override_timeout_sec")
                   or run.task.researcher_timeout or 600}
