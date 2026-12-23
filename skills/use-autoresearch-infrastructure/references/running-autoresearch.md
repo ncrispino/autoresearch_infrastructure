@@ -111,7 +111,7 @@ follow from the limits:
 | Start kind | Most starts in one run directory |
 | --- | --- |
 | `researcher` | `candidates - 1` |
-| `reviewer` | `candidates`, because the baseline is reviewed too |
+| `reviewer` | `candidates`, because the baseline is reviewed too. With `trust_seed = true` under `[review]` the unchanged baseline uses none. |
 | `solver_trial` | `evaluations`, in a task built with `ari.bases` |
 | `solver_session` | `evaluations` × `max_sessions`, in an `ari.bases.harbor_harness` task |
 

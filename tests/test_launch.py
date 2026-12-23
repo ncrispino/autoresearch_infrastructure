@@ -162,6 +162,7 @@ def test_a_changed_task_settings_or_image_needs_a_fresh_output(example, change):
     (f'[reviewer]\n{AGENT}[review]\nverdict_retries = 9\n', "from 0 to 5"),
     (f'[reviewer]\n{AGENT}[review]\nrejected_baseline = "skip"\n', "stop.*continue"),
     ('reviewer = false\n[review]\nrejected_baseline = "continue"\n', "review is turned off"),
+    (f'[reviewer]\n{AGENT}[review]\ntrust_seed = "yes"\n', "true or false"),
 ])
 def test_invalid_settings_fail_before_anything_is_created(example, text, reason):
     with pytest.raises(ValueError, match=reason):
@@ -383,6 +384,91 @@ def test_a_baseline_the_validity_function_rejects_still_stops_the_run(example, m
         summary = launch.run_researchers(run)
     assert summary["status"] == "failed" and "not valid and fully measured" in summary["error"]
     assert prompts == [] and reviews == []
+
+
+TRUSTED = REVIEWED + "[review]\ntrust_seed = true\n"
+
+
+def test_a_trusted_seed_is_evaluated_without_a_reviewer_and_says_so_everywhere(example, monkeypatch, tmp_path):
+    prompts = fake_researcher(monkeypatch, [5, 9])
+    reviews = fake_reviewer(monkeypatch, [])
+    settings = example.settings(TRUSTED)
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research as research:
+        research.record_candidate(proposal={"hypothesis": "Unchanged starting files"})
+        assert reviews == [] and run.ledger.snapshot()["counts"]["reviewer"] == 0
+        verdict = json.loads(json.dumps(research.evidence("candidate-0001")["validity"]))
+    assert verdict["verdict"] == "valid" and verdict["decided_by"] == "trusted_seed" and "checks" not in verdict
+    assert "The validity function accepted them; no reviewer judged them." in verdict["reasons"][0]
+
+    # Reopening keeps the decision, and only the researcher's two candidates are reviewed.
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research as research:
+        summary = launch.run_researchers(run)
+        assert research.evidence("candidate-0001")["validity"] == verdict
+        assert len(research.candidates["candidate-0001"]["validity_attempts"]) == 1
+    assert summary["status"] == "completed" and len(prompts) == len(reviews) == 2
+    assert summary["starts"] == {"researcher": 2, "reviewer": 2, "reviewer_retry": 0}
+    assert summary["review"].endswith("a reviewer (trusts the unchanged starting files)")
+    assert [row["decided_by"] for row in summary["candidates"]] == ["trusted_seed", "reviewer", "reviewer"]
+    index = json.loads((run.research.root / "history/index.json").read_text())
+    assert index["candidates"][0]["validity"]["decided_by"] == "trusted_seed"
+
+    from autoresearch_infrastructure.viewer import build_index
+
+    shown = build_index(example.output / "research")["sessions"][0]["candidates"][0]["evidence"][0]
+    assert shown["validity_record"]["decided_by"] == "trusted_seed" and shown["validator_trajectory"] is None
+
+
+def test_the_unchanged_seed_is_reviewed_by_default(example, monkeypatch):
+    reviews = fake_reviewer(monkeypatch, [])
+    run = launch.open_run(example.directory, example.settings(REVIEWED), example.output, IMAGE)
+    with run.research as research:
+        summary = launch.record_workspace(run)
+        assert research.evidence("candidate-0001")["validity"]["decided_by"] == "reviewer"
+    assert len(reviews) == summary["starts"]["reviewer"] == 1
+
+
+def test_an_edited_first_candidate_is_reviewed_even_when_the_seed_is_trusted(example, monkeypatch):
+    fake_researcher(monkeypatch, [9, 10])
+    reviews = fake_reviewer(monkeypatch, [])
+    run = launch.open_run(example.directory, example.settings(TRUSTED), example.output, IMAGE)
+    with run.research as research:
+        (research.workspace / "value.json").write_text("1")
+        launch.run_researchers(run)
+        assert research.evidence("candidate-0001")["validity"]["decided_by"] == "reviewer"
+    assert len(reviews) == 3
+
+
+def test_a_trusted_seed_must_still_pass_the_validity_function(example, monkeypatch):
+    prompts = fake_researcher(monkeypatch, [5])
+    reviews = fake_reviewer(monkeypatch, [])
+    (example.directory / "seed/value.json").write_text('"zero"')
+    run = launch.open_run(example.directory, example.settings(TRUSTED), example.output, IMAGE)
+    with run.research as research:
+        summary = launch.run_researchers(run)
+        assert research.evidence("candidate-0001")["validity"]["decided_by"] == "check"
+    assert summary["status"] == "failed" and prompts == reviews == []
+
+
+@pytest.mark.parametrize("change", ["seed", "rules", "setting"])
+def test_a_trusted_decision_is_not_reused_after_the_seed_or_the_review_changes(example, monkeypatch, tmp_path, change):
+    fake_reviewer(monkeypatch, [])
+    run = launch.open_run(example.directory, example.settings(TRUSTED), example.output, IMAGE)
+    with run.research:
+        launch.record_workspace(run)
+    settings = example.settings(TRUSTED)
+    if change == "seed":
+        (example.directory / "seed/value.json").write_text("1")
+    elif change == "rules":
+        task = example.directory / "task.py"
+        task.write_text(task.read_text().replace("holds one integer.", "holds one even integer."))
+    else:
+        settings = example.settings(REVIEWED)
+    with pytest.raises(ValueError, match="changed"):  # neither by reopening the run
+        launch.open_run(example.directory, settings, example.output, IMAGE)
+    with pytest.raises(ValueError, match="evaluation contract changed"):  # nor by extending it
+        launch.open_run(example.directory, settings, tmp_path / "child", IMAGE, extends=example.output)
 
 
 def test_a_malformed_baseline_verdict_is_corrected_before_anything_is_recorded(example, monkeypatch):

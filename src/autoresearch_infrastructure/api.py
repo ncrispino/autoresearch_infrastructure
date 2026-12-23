@@ -285,6 +285,11 @@ class Validity:
 
 
 @dataclass(frozen=True)
+class TrustedSeed(Validity):
+    """The unchanged starting files, accepted because the settings trust them. No reviewer judged them."""
+
+
+@dataclass(frozen=True)
 class ValidityContext:
     """What a validity check is told: the candidate and setup hashes, and a directory for its files."""
 

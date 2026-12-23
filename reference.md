@@ -107,13 +107,14 @@ Run settings are one TOML file, `run.toml`, with six tables and no others:
 | --- | --- | --- |
 | `verdict_retries` | 2 | Extra reviewer starts, 0 to 5, that one review may use when the reviewer's verdict file cannot be read. See [The reviewer](#the-reviewer). |
 | `rejected_baseline` | `"stop"` | What `ari run` does when the reviewer rejects the baseline. `"stop"` starts no researcher. `"continue"` evaluates the baseline anyway and starts researchers from it. |
+| `trust_seed` | `false` | `true` accepts the unchanged starting files without a reviewer. See [Trust the starting files](#trust-the-starting-files). |
 
 Review is on by default. To turn it off, write `reviewer = false` above the
 tables. Then the task's `validity` function alone decides validity. Settings that have no
 `[researcher]`, no `[reviewer]` and no `reviewer = false` are refused, and so is
 running without a settings file.
 
-The limits also fix the agent starts: one reviewer start for each candidate, and
+The limits also fix the agent starts: at most one reviewer start for each candidate, and
 one researcher start for each candidate after the baseline. Verdict retries have
 their own `reviewer_retry` starts, `verdict_retries` for each candidate, so they
 never use a start meant for a later candidate. See
@@ -657,6 +658,30 @@ The reviewer's messages are never read as a verdict. A saved verdict is reused w
 repeats are added. A verdict is a judgment. It does not prove that a candidate is
 correct or better.
 
+### Trust the starting files
+
+`ari run` records the unchanged starting files first and reviews them like any
+candidate, which costs a reviewer start. If you already trust them, skip that review:
+
+```toml
+[review]
+trust_seed = true
+```
+
+- The task's validity function still runs first, and can still reject them.
+- It applies only to a candidate whose files are identical to the run's starting
+  files. A workspace edited before the first record is reviewed, and so is every
+  candidate a researcher changes.
+- The saved verdict says `"decided_by": "trusted_seed"`, and its reason says that no
+  reviewer judged the files. The run summary, `history/index.json` and the viewer
+  show this too.
+- The setting is part of the review setup. A run whose starting files, rules or
+  `trust_seed` changed cannot be reopened or extended, so the decision is never
+  carried over. A new run applies the setting to the starting files it opens with,
+  so check them again when you change them.
+
+`ari.LLMValidity` takes the same option as `trust_seed=True`.
+
 ### Build a reviewer yourself
 
 `ari` builds its reviewer as an `ari.LLMValidity` with one criterion, the task's
@@ -827,7 +852,7 @@ follow from the run settings:
 | Kind | Used by | Limit |
 | --- | --- | --- |
 | `researcher` | Each researcher start. | `candidates` minus one, because the baseline needs no researcher. |
-| `reviewer` | Each review. | `candidates`. |
+| `reviewer` | Each review. | `candidates`, also with `trust_seed`, where the baseline uses none. |
 | `reviewer_retry` | Each extra start that fixes an unreadable verdict. | `candidates` times `verdict_retries`. |
 | `solver_trial` | Each Harbor trial that a Harbor evaluator runs. | Named by the task. |
 | `solver_session` | Each solver session inside a `HarborHarnessEvaluator` trial. | Named by the task. |

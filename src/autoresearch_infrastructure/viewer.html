@@ -1764,7 +1764,8 @@
       const checks = (Array.isArray(record.checks) ? record.checks : []).map(x => x?.criterion
         ? `${results[x.status] || words(x.status)}: ${words(x.criterion)}${x.reason ? ". " + x.reason : ""}` : x);
       block(stateTag(standing({ validity: e.validity })),
-        record.decided_by && build("span", "muted", " · decided by " + words(record.decided_by)),
+        record.decided_by && build("span", "muted", record.decided_by === "trusted_seed"
+          ? " · trusted starting files, not reviewed" : " · decided by " + words(record.decided_by)),
         ...(reasons.length ? reasonList(reasons) : [build("p", "muted", "No reasons were recorded.")]),
         ...(checks.length ? reasonList(checks, 8) : []));
       const failures = e.constraint_failures || [];

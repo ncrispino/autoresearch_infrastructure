@@ -25,6 +25,7 @@ from .api import (
     Metric,
     MetricSchema,
     Objective,
+    TrustedSeed,
     Validity,
     ValidityContext,
     _private_artifacts_path,
@@ -707,7 +708,8 @@ class Research(EvaluationLifecycle):
                 saved["review_error"] = review_error
         else:
             # A verdict file is a reviewer's judgment; a Validity comes from a validity function.
-            saved["decided_by"] = "reviewer" if isinstance(verdict, ValidityVerdict) else "check"
+            saved["decided_by"] = ("reviewer" if isinstance(verdict, ValidityVerdict)
+                                   else "trusted_seed" if isinstance(verdict, TrustedSeed) else "check")
         evidence = {
             "contract_hash": self.contract_hash,
             "validity": saved,
@@ -923,6 +925,8 @@ class Research(EvaluationLifecycle):
                 "validity": {
                     "verdict": validity.get("verdict"),
                     "reasons": validity.get("reasons", record.get("reasons", [])),
+                    # Says that these starting files were accepted without a reviewer.
+                    **({"decided_by": "trusted_seed"} if validity.get("decided_by") == "trusted_seed" else {}),
                     # One entry per criterion; read each result here rather than from the wording of reasons.
                     **({"checks": [{key: check[key] for key in ("criterion", "status", "reason") if key in check}
                                    for check in validity["checks"]]} if validity.get("checks") else {}),

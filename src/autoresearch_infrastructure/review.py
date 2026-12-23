@@ -7,7 +7,7 @@ import tomllib
 from dataclasses import asdict
 from pathlib import Path
 
-from .api import code_identity
+from .api import TrustedSeed, code_identity
 from .harbor_filesystem import immutable_image, native_agent_config, run_filesystem_agent
 from .ledger import StartLedger
 from .persistence import digest, write_json
@@ -170,16 +170,24 @@ class LLMValidity:
     ``reviewer_retry`` start, so it never uses a start meant for another
     candidate. The default is 2. With a shared ``ledger``, retries need a
     ``reviewer_retry`` limit in it, and are off by default without one.
+
+    ``trust_seed=True`` accepts files identical to the experiment's starting
+    files without a reviewer, once ``precheck`` accepts them. Their verdict says
+    ``decided_by: trusted_seed`` and costs no start. Any other files are reviewed.
     """
 
     def __init__(
         self, criteria: dict[str, str] | Path, *, agent, image: str | None = None, environment=None,
         max_reviews: int | None = None, ledger: StartLedger | None = None,
         context: dict | None = None, precheck=None, verdict_retries: int | None = None, sandbox=None,
+        trust_seed: bool = False,
     ):
         if precheck is not None and not callable(precheck):
             raise ValueError("precheck must be a function of (candidate, context)")
+        if type(trust_seed) is not bool:
+            raise ValueError("trust_seed must be true or false")
         self.precheck = precheck
+        self.trust_seed = trust_seed
         self.criteria = load_rules(criteria)
         self.context = _trusted_context(context)
         self.agent = native_agent_config(agent, default_timeout=240)
@@ -226,6 +234,7 @@ class LLMValidity:
             "baseline_hash": self.baseline_hash,
             "precheck": code_identity(self.precheck) if self.precheck else None,
             **({"sandbox": asdict(self.sandbox)} if self.sandbox is not None else {}),
+            **({"trust_seed": True} if self.trust_seed else {}),
         }
 
     def for_output(self, output: Path, *, baseline: Path, baseline_hash: str):
@@ -272,6 +281,10 @@ class LLMValidity:
             checked = self.precheck(candidate, context)
             if checked.verdict != "valid":
                 return checked
+        if self.trust_seed and context.candidate_hash == self.baseline_hash:
+            return TrustedSeed(reasons=(
+                "Unchanged starting files, trusted by the run's settings. "
+                + ("The validity function accepted them; no" if self.precheck else "No") + " reviewer judged them.",))
         ledger = self._review_ledger(create=True)
         tries = []
 

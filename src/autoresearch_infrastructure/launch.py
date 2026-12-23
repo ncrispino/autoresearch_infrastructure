@@ -102,7 +102,8 @@ class OpenRun:
     def review(self) -> str:
         """Who decides validity in this run."""
         parts = (["the task's validity function"] if self.task.validity else []) + (
-            ["a reviewer"] if self.reviewed else [])
+            ["a reviewer (trusts the unchanged starting files)" if self.settings.review["trust_seed"]
+             else "a reviewer"] if self.reviewed else [])
         return ", then ".join(parts) or "off"
 
     def save(self, summary: dict) -> dict:
@@ -117,6 +118,8 @@ def _row(research: Research, candidate_id: str) -> dict:
         "parent_id": record["parent_id"],
         "status": record["status"],
         "reasons": list(evidence.get("validity", {}).get("reasons", record.get("reasons", []))),
+        # "check", "reviewer", or "trusted_seed" for starting files that no reviewer judged.
+        "decided_by": evidence.get("validity", {}).get("decided_by"),
         # Set when validity could not be decided, such as an unreadable verdict: the candidate was not judged.
         "review_error": evidence.get("validity", {}).get("controller_error"),
         "evaluation": evidence.get("evaluation", "not_started"),
@@ -501,7 +504,8 @@ def _validity(task: Task, inputs: ResearcherInputs, settings: RunSettings, image
                            environment=environment, ledger=ledger,
                            context={TASK_SPECIFICATION: instructions}, precheck=task.validity,
                            sandbox=settings.sandbox,
-                           verdict_retries=settings.review["verdict_retries"])
+                           verdict_retries=settings.review["verdict_retries"],
+                           trust_seed=settings.review["trust_seed"])
     return task.validity or _unchecked
 
 

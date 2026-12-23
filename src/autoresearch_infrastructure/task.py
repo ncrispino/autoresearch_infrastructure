@@ -25,7 +25,7 @@ _LIMITS = {
 }
 _TIMEOUTS = ("override_timeout_sec", "override_setup_timeout_sec", "max_timeout_sec")
 # [review] keys and their defaults. ``verdict_retries`` matches review.VERDICT_RETRIES.
-_REVIEW = {"verdict_retries": 2, "rejected_baseline": "stop"}
+_REVIEW = {"verdict_retries": 2, "rejected_baseline": "stop", "trust_seed": False}
 
 
 @dataclass(frozen=True)
@@ -169,7 +169,9 @@ class RunSettings:
         malformed JSON (default 2). ``rejected_baseline`` is what ``run`` does
         when the reviewer rejects the baseline: ``"stop"`` (the default), or
         ``"continue"``, which evaluates the baseline anyway, without making it
-        selectable, and starts researchers from it.
+        selectable, and starts researchers from it. ``trust_seed = true``
+        accepts the unchanged starting files without a reviewer, once the task's
+        validity function accepts them. Every changed candidate is still reviewed.
     ``[task]``
         Values the task reads, such as the solver it evaluates.
     ``[sandbox]``
@@ -177,7 +179,7 @@ class RunSettings:
         environment type, such as ``"modal"``, and ``[sandbox.kwargs]`` its
         options. See ``ari.Sandbox``.
 
-    Agent starts follow from the limits: one reviewer start for each candidate,
+    Agent starts follow from the limits: at most one reviewer start for each candidate,
     and one researcher start for each candidate after the baseline. Verdict
     retries have their own starts, ``verdict_retries`` for each candidate.
     """
@@ -254,6 +256,8 @@ def _review(table, reviewer) -> dict:
         raise ValueError("[review] verdict_retries must be an integer from 0 to 5")
     if review["rejected_baseline"] not in ("stop", "continue"):
         raise ValueError('[review] rejected_baseline must be "stop" or "continue"')
+    if type(review["trust_seed"]) is not bool:
+        raise ValueError("[review] trust_seed must be true or false")
     return review
 
 
