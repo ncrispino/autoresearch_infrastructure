@@ -1551,9 +1551,10 @@ during setup, as it does for a task under `harbor run`; an allowlist is
 enforced by Harbor's egress-control sidecar. The Harbor task's instruction,
 tests and solution are ignored.
 
-ARI adds only what the experiment needs: the working directory, the skills
-directory, its isolation overlay and the mounts for the candidate, context,
-history and submission. A definition may not set `workdir` or `skills_dir`.
+ARI adds only what the experiment needs: the working directory, a skills
+directory if the agent supports skills, its isolation overlay and the mounts for
+the candidate, context, history and submission. A definition may not set
+`workdir` or `skills_dir`.
 Every image, in `docker_image`, Dockerfile `FROM` lines and compose services,
 must be pinned by digest. Compose may not change the main service's user,
 mounts, capabilities or network, and services may not be privileged, bind host
