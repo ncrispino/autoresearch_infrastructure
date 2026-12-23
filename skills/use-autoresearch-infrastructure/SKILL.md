@@ -86,7 +86,7 @@ four parts and several optional ones:
 
 | `Task` part | Write down |
 | --- | --- |
-| `seed` | The directory of starting files to improve. Unchanged, they are the baseline. |
+| `seed` | The directory of starting files to improve. Unchanged, they are the baseline. If they are only a scaffold with nothing to measure yet, write `baseline = false` at the top of `run.toml`. |
 | `instructions` | Two sections: Objective, then Constraints with its Rules and Environment lists. Write every rule under Rules; the reviewer checks each one separately. ARI adds the metric, its direction and the starting files itself. Optional advice comes last. |
 | `objective` | The metric that measures the goal and whether higher or lower is better. Name any tie-breaker and any other metric the evaluator records. |
 | `evaluator` | The trusted code that measures one candidate, and every fixed input it uses: data, models, versions. |
@@ -165,7 +165,8 @@ credentials are passed.
 - Leave review on. Write `reviewer = false` at the top of `run.toml` only when
   the user accepts that the task's validity function alone decides validity.
 - The stopping rule is the budget: `ari run` stops when any limit is reached.
-  Agree the limits with the user.
+  Agree the limits with the user. If the user can say what is good enough, set the
+  objective's `target`, which also stops the run once one candidate meets it.
 - To test a result on cases the researcher never saw, plan a second run. See
   [Screen and confirm](references/low-fidelity.md).
 

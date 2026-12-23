@@ -25,7 +25,7 @@ _LIMITS = {
 }
 _TIMEOUTS = ("override_timeout_sec", "override_setup_timeout_sec", "max_timeout_sec")
 # [review] keys and their defaults. ``verdict_retries`` matches review.VERDICT_RETRIES.
-_REVIEW = {"verdict_retries": 2, "rejected_baseline": "stop"}
+_REVIEW = {"verdict_retries": 2, "rejected_baseline": "stop", "trust_seed": False}
 
 
 @dataclass(frozen=True)
@@ -163,13 +163,21 @@ class RunSettings:
         The Harbor agent that judges each candidate against the instructions.
         It defaults to the researcher's agent. Write ``reviewer = false`` to turn
         review off.
+    ``baseline``
+        ``ari run`` measures the unchanged starting files first, as
+        ``candidate-0001``. Write ``baseline = false`` when they are a template
+        with nothing to measure yet: they are then never reviewed, evaluated or
+        selected, cost nothing, and researchers start from them until a
+        candidate is selected.
     ``[review]``
         How review goes. ``verdict_retries`` is how many more starts the
         reviewer may use to fix a verdict file that cannot be read, such as
         malformed JSON (default 2). ``rejected_baseline`` is what ``run`` does
         when the reviewer rejects the baseline: ``"stop"`` (the default), or
         ``"continue"``, which evaluates the baseline anyway, without making it
-        selectable, and starts researchers from it.
+        selectable, and starts researchers from it. ``trust_seed = true``
+        accepts the unchanged starting files without a reviewer, once the task's
+        validity function accepts them. Every changed candidate is still reviewed.
     ``[task]``
         Values the task reads, such as the solver it evaluates.
     ``[sandbox]``
@@ -177,8 +185,8 @@ class RunSettings:
         environment type, such as ``"modal"``, and ``[sandbox.kwargs]`` its
         options. See ``ari.Sandbox``.
 
-    Agent starts follow from the limits: one reviewer start for each candidate,
-    and one researcher start for each candidate after the baseline. Verdict
+    Agent starts follow from the limits: at most one reviewer start for each candidate,
+    and one researcher start for each candidate except the baseline. Verdict
     retries have their own starts, ``verdict_retries`` for each candidate.
     """
 
@@ -188,6 +196,7 @@ class RunSettings:
     task: dict = field(default_factory=dict)
     review: dict = field(default_factory=lambda: dict(_REVIEW))
     sandbox: Sandbox | None = None
+    baseline: bool = True
 
     @classmethod
     def load(cls, path: Path) -> RunSettings:
@@ -195,7 +204,7 @@ class RunSettings:
 
     @classmethod
     def parse(cls, data: dict) -> RunSettings:
-        tables = {"limits", "researcher", "reviewer", "review", "task", "sandbox"}
+        tables = {"limits", "researcher", "reviewer", "review", "task", "sandbox", "baseline"}
         if set(data) - tables:
             raise ValueError(f"Run settings accept only {sorted(tables)}; found {sorted(set(data) - tables)}")
         limits = data.get("limits", {})
@@ -218,9 +227,15 @@ class RunSettings:
         elif max(reviewer.get(name) or 0 for name in _TIMEOUTS) > 7200:
             raise ValueError("The reviewer defaults to the researcher's agent, whose timeout is over the "
                              "reviewer's 7200 seconds. Add a [reviewer] table with its own timeout")
-        return cls(Limits(**fields), researcher, reviewer, dict(data.get("task", {})),
-                   _review(data.get("review", {}), reviewer),
-                   Sandbox.parse(data["sandbox"]) if "sandbox" in data else None)
+        review = _review(data.get("review", {}), reviewer)
+        baseline = data.get("baseline", True)
+        if type(baseline) is not bool:
+            raise ValueError("baseline must be true or false")
+        unused = sorted({"rejected_baseline", "trust_seed"} & set(data.get("review", {})))
+        if not baseline and unused:
+            raise ValueError(f"[review] {unused[0]} is about the baseline, but these settings say baseline = false")
+        return cls(Limits(**fields), researcher, reviewer, dict(data.get("task", {})), review,
+                   Sandbox.parse(data["sandbox"]) if "sandbox" in data else None, baseline)
 
     @property
     def repeats(self) -> int:
@@ -231,7 +246,7 @@ class RunSettings:
         """The most agent starts this run may make, by kind. A failed start still counts."""
         starts = {}
         if self.researcher:
-            starts["researcher"] = self.limits.max_candidates - 1
+            starts["researcher"] = self.limits.max_candidates - self.baseline
         if self.reviewer:
             starts["reviewer"] = self.limits.max_candidates
             if self.review["verdict_retries"]:
@@ -254,6 +269,8 @@ def _review(table, reviewer) -> dict:
         raise ValueError("[review] verdict_retries must be an integer from 0 to 5")
     if review["rejected_baseline"] not in ("stop", "continue"):
         raise ValueError('[review] rejected_baseline must be "stop" or "continue"')
+    if type(review["trust_seed"]) is not bool:
+        raise ValueError("[review] trust_seed must be true or false")
     return review
 
 

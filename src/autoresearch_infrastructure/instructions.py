@@ -162,16 +162,21 @@ def task_facts(objective: Metric | Objective, seed_files: list[str], *, cases: i
     if objective.score_ceiling is not None:
         facts.append(f"The best possible score is {objective.score_ceiling:g}. The search stops once a valid, "
                      "fully measured candidate reaches it.")
+    if objective.target is not None:
+        goals = ", ".join(f"`{m.name}` at {'least' if m.direction == 'max' else 'most'} {value:g}"
+                          for m, value in objective.target)
+        facts.append(f"Target: {goals}. The search stops once one valid, fully measured candidate meets "
+                     + ("it." if len(objective.target) == 1 else "all of them."))
     if objective.tie_breakers:
         ties = ", then ".join(f"`{m.name}` ({better(m.direction).lower()})" for m in objective.tie_breakers)
         facts.append(f"When scores tie: {ties}.")
-    declared = objective.metrics or objective.referenced_metrics
+    declared = objective.metrics or objective.named_metrics
     for metric in declared:
         bounds = [f"at least {metric.minimum}" if metric.minimum is not None else "",
                   f"at most {metric.maximum}" if metric.maximum is not None else ""]
         if any(bounds):
             facts.append(f"A candidate can be selected only if `{metric.name}` is {' and '.join(filter(None, bounds))}.")
-    recorded = [m.name for m in declared if m not in objective.referenced_metrics]
+    recorded = [m.name for m in declared if m not in objective.named_metrics]
     if recorded:
         facts.append("Also recorded, without affecting selection: " + ", ".join(f"`{name}`" for name in recorded) + ".")
     facts.append(f"Each candidate is measured on {cases} case(s), {repeats} time(s) each. "

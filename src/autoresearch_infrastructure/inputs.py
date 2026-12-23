@@ -224,6 +224,8 @@ class Start:
     ``context`` says whether the task has context files, mounted at ``/context``.
     ``candidate_at`` is the path at which the candidate directory is mounted in place of ``/workspace/candidate``.
     ``layout`` is the memory's layout, which decides the files each candidate has.
+    ``baseline`` is false when the run began from an unscored template. Then
+    ``parent_id`` is ``"seed"`` until a candidate is selected.
     """
 
     number: int
@@ -238,6 +240,7 @@ class Start:
     context: bool = True
     candidate_at: str | None = None
     layout: str = "compact"
+    baseline: bool = True
 
 
 def present(inputs: ResearcherInputs, start: Start) -> str:

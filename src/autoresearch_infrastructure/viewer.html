@@ -626,7 +626,10 @@
     }
     const measurement = (choice, e) => !choice ? undefined : choice.score ? e?.score : e?.metrics?.[choice.name];
     const selectedId = s => s.selected?.[s.contract_hash];
-    const startingVersion = s => s.role === "research" ? s.candidates[0] : undefined;
+    // The first candidate is the measured starting files, unless the run began from an unscored template.
+    const hasBaseline = s => s.role === "research" && !s.template;
+    const startingVersion = s => hasBaseline(s) ? s.candidates[0] : undefined;
+    const parentName = (s, id) => id && id !== "seed" ? id : s?.template ? "template" : "seed";
     // One word for how a candidate stands in the current setup. Each has its own mark, so color is never needed.
     function standing(e) {
       if (e?.validity === "invalid") return { key: "invalid", mark: "✕", word: "Invalid" };
@@ -708,6 +711,7 @@
           note.append(el("strong", changeText(value, from)), " from ", numberText(from), " in the starting version.");
         else if (start && start !== best)
           note.append("The starting version has no completed measurement to compare with.");
+        else if (s.template) note.append("Started from an unscored template, so there is no baseline to compare with.");
         const better = preference(primary.direction);
         box.append(build("div", "", build("p", "label", ...breakable(primary.name)),
           build("p", "hero", numberText(value)), note, better && build("p", "muted", better + ".")));
@@ -717,6 +721,7 @@
       const shown = others.filter(m => used.has(m.name) || limits(m)).slice(0, 4);
       const side = build("div", "", facts([
         ["Candidates", s.candidates.length + (start ? ", including the start" : "")],
+        s.template && ["Started from", "Template, not scored"],
         ...shown.map(m => [m.name, build("span", "", numberText(measurement(m, e)),
           limits(m) && build("span", "sub", limits(m)))]),
         others.length > shown.length && ["Other metrics", others.length - shown.length + " in the candidate"],
@@ -875,7 +880,7 @@
       metric.append(controls, plot, below);
       outcomes.id = "proposal-outcomes";
       outcomes.append(el("h2", "Proposal validity"));
-      const proposals = s.role === "research" ? s.candidates.slice(1) : s.candidates;
+      const proposals = hasBaseline(s) ? s.candidates.slice(1) : s.candidates;
       const counts = { valid: 0, invalid: 0, unreviewed: 0 };
       const rows = proposals.map(c => {
         const verdict = currentEvidence(s, c)?.validity;
@@ -901,7 +906,7 @@
       rows.forEach(({ c, status }, i) => {
         const over = status === "valid" && currentEvidence(s, c).feasible === false;
         const button = build("button", status + (over ? " over" : ""),
-          i + (s.role === "research" ? 2 : 1) + (status === "invalid" ? " ✕" : over ? " !" : ""));
+          i + (hasBaseline(s) ? 2 : 1) + (status === "invalid" ? " ✕" : over ? " !" : ""));
         button.dataset.candidate = c.id; anyOver ||= over;
         button.title = button.ariaLabel = c.id + " · " + labels[status] + (over ? " · Limit failed" : "");
         button.onclick = () => openCandidate(s, c); versions.append(button);
@@ -914,7 +919,7 @@
       }
       outcomes.append(proposals.length ? versions : el("p", "No new versions yet."));
       outcomes.append(build("p", "note",
-        (s.role === "research" ? "Starting version excluded. " : "") + "Valid means rules passed, not selected." +
+        (hasBaseline(s) ? "Starting version excluded. " : "") + "Valid means rules passed, not selected." +
         (anyOver ? " ! means a metric limit failed." : "")));
       wrap.append(metric, outcomes); target.append(wrap);
       update(); resizeProgress = update;
@@ -951,7 +956,7 @@
               failed && build("span", "sub limit", "! limit failed"));
             td.classList.add("right"); return td;
           }),
-          cell("Parent", build("span", "id", c.parent_id || "seed")),
+          cell("Parent", build("span", "id", parentName(s, c.parent_id))),
           cell("Repeats", e?.total_repeats == null ? "—" : String(e.total_repeats)));
         row.dataset.row = c.id;
         row.onclick = () => { if (!String(getSelection())) openCandidate(s, c); };
@@ -1601,7 +1606,7 @@
           (state && state.key !== "valid" ? ` (${state.word.toLowerCase()})` : "");
       });
       return [session.number === null ? "Researcher session with no start record" : "Researcher session " + session.number,
-        session.status, session.parent_id ? "started from " + session.parent_id : null,
+        session.status, session.parent_id ? "started from " + parentName(shown, session.parent_id) : null,
         submitted ? submitted.length ? "submitted " + submitted.join(", ") : "submitted nothing" : "submissions not recorded",
       ].filter(has).join(" · ");
     }
@@ -1648,7 +1653,7 @@
       if (sessions.length) {
         section.append(el("h3", "Researcher"));
         if (mine.length) section.append(...mine.map(session => sessionTrace(session, c.id)));
-        else section.append(el("p", index === 0 && s.role === "research" ? "This is the starting version, so no researcher proposed it."
+        else section.append(el("p", index === 0 && hasBaseline(s) ? "This is the starting version, so no researcher proposed it."
           : "No session is recorded as submitting this candidate. All sessions are listed in the overview."));
       }
       if (reviews.length) section.append(el("h3", "Reviewer"), ...reviews);
@@ -1764,7 +1769,8 @@
       const checks = (Array.isArray(record.checks) ? record.checks : []).map(x => x?.criterion
         ? `${results[x.status] || words(x.status)}: ${words(x.criterion)}${x.reason ? ". " + x.reason : ""}` : x);
       block(stateTag(standing({ validity: e.validity })),
-        record.decided_by && build("span", "muted", " · decided by " + words(record.decided_by)),
+        record.decided_by && build("span", "muted", record.decided_by === "trusted_seed"
+          ? " · trusted starting files, not reviewed" : " · decided by " + words(record.decided_by)),
         ...(reasons.length ? reasonList(reasons) : [build("p", "muted", "No reasons were recorded.")]),
         ...(checks.length ? reasonList(checks, 8) : []));
       const failures = e.constraint_failures || [];
@@ -1911,7 +1917,7 @@
         document.querySelector("#candidate-list tr[aria-current] button")?.focus();
       };
       const parent = s.candidates.find(x => x.id === c.parent_id),
-        up = build("button", "linkish", c.parent_id || "seed");
+        up = build("button", "linkish", parentName(s, c.parent_id));
       up.setAttribute("aria-label", "Open parent " + c.parent_id); up.onclick = () => openCandidate(s, parent);
       const nav = build("nav", "", all, step("Previous", s.candidates[index - 1]),
         step("Next", s.candidates[index + 1]));
@@ -1963,7 +1969,7 @@
       });
       d.replaceChildren(
         build("div", "detail-head", el("h2", c.id), stateTag(state), selectedId(s) === c.id && chosenTag(), nav),
-        facts([["Version", index + 1], ["Parent", parent ? up : c.parent_id || "seed"],
+        facts([["Version", index + 1], ["Parent", parent ? up : parentName(s, c.parent_id)],
           (c.imported || c.status !== current?.validity) && ["Status", words(c.status) + (c.imported ? ", imported" : "")],
           ["Source", build("span", "source", c.source_hash || "unavailable")]]),
         tabs, ...panelNodes);

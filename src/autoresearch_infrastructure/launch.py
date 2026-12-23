@@ -24,7 +24,7 @@ from .inputs import ResearcherInputs, present
 from .instructions import task_facts
 from .ledger import StartLedger, capacity
 from .persistence import digest, remove_tree, sha256_file, write_json
-from .research import BASELINE, DuplicateCandidateError, Research
+from .research import BASELINE, SEED, DuplicateCandidateError, Research
 from .search import RESEARCHER_PROTOCOL, candidate_path, propose, researcher_starts, reset_candidate
 from .source_tree import python_tree_hash, snapshot, task_context_digest
 from .task import Run, RunSettings, Task, load_task
@@ -71,6 +71,8 @@ class OpenRun:
                         if environment is not None}
         if environments:
             summary["environments"] = environments
+        if research.template is not None:
+            summary["template"] = research.template
         if self.replay is not None:
             summary["reevaluates"] = {
                 "source": str(self.replay_source),
@@ -102,7 +104,8 @@ class OpenRun:
     def review(self) -> str:
         """Who decides validity in this run."""
         parts = (["the task's validity function"] if self.task.validity else []) + (
-            ["a reviewer"] if self.reviewed else [])
+            ["a reviewer (trusts the unchanged starting files)" if self.settings.review["trust_seed"]
+             else "a reviewer"] if self.reviewed else [])
         return ", then ".join(parts) or "off"
 
     def save(self, summary: dict) -> dict:
@@ -117,6 +120,8 @@ def _row(research: Research, candidate_id: str) -> dict:
         "parent_id": record["parent_id"],
         "status": record["status"],
         "reasons": list(evidence.get("validity", {}).get("reasons", record.get("reasons", []))),
+        # "check", "reviewer", or "trusted_seed" for starting files that no reviewer judged.
+        "decided_by": evidence.get("validity", {}).get("decided_by"),
         # Set when validity could not be decided, such as an unreadable verdict: the candidate was not judged.
         "review_error": evidence.get("validity", {}).get("controller_error"),
         "evaluation": evidence.get("evaluation", "not_started"),
@@ -314,6 +319,7 @@ class _Opening:
             tasks=task.cases,
             progress=self.progress,
             extends=source / "research" if source else None,
+            baseline=settings.baseline,
         )
         return OpenRun(task, settings, research, output, self.image, ledger, inputs,
                        prepared["environment"], prepared["review-environment"], replay, self.replayed)
@@ -412,7 +418,14 @@ def _replay_plan(source: Path, seed: Path, settings: RunSettings) -> list[dict]:
             raise ValueError(f"The source's {candidate_id} does not match its saved hash; it was edited")
         replay.append({"id": candidate_id, "parent_id": record["parent_id"], "proposal": record["proposal"],
                        "files": files})
-    if not replay or replay[0]["id"] != BASELINE or digest(replay[0]["files"]) != digest(snapshot(seed)):
+    if not replay:
+        raise ValueError("The source has no candidates to evaluate again")
+    if ("template" in state["sessions"]["research"]["spec"]) == settings.baseline:
+        raise ValueError("Re-evaluation needs both runs to measure a baseline, or both to say baseline = false")
+    if not settings.baseline:
+        if digest(snapshot(source / "research/sessions/research/seed")) != digest(snapshot(seed)):
+            raise ValueError("Re-evaluation needs the source's template to be this task's starting files")
+    elif replay[0]["id"] != BASELINE or digest(replay[0]["files"]) != digest(snapshot(seed)):
         raise ValueError("Re-evaluation needs the source's baseline to be this task's starting files")
     cells = settings.repeats * len(state["sessions"]["research"]["spec"]["affected_tasks"])
     evaluations = capacity(settings.limits.max_evaluations)
@@ -501,7 +514,8 @@ def _validity(task: Task, inputs: ResearcherInputs, settings: RunSettings, image
                            environment=environment, ledger=ledger,
                            context={TASK_SPECIFICATION: instructions}, precheck=task.validity,
                            sandbox=settings.sandbox,
-                           verdict_retries=settings.review["verdict_retries"])
+                           verdict_retries=settings.review["verdict_retries"],
+                           trust_seed=settings.review["trust_seed"])
     return task.validity or _unchecked
 
 
@@ -552,7 +566,7 @@ def record_workspace(run: OpenRun) -> dict:
     try:
         result = run.research.record_candidate(total_repeats=repeats, parent_id=parent)
     except DuplicateCandidateError as duplicate:
-        if not _pending(run.research, duplicate.candidate_id):
+        if duplicate.candidate_id == SEED or not _pending(run.research, duplicate.candidate_id):
             raise
         result = run.research.record_candidate(duplicate.candidate_id, total_repeats=repeats)
     measured = run.research.measured(result["candidate_id"])
@@ -570,6 +584,9 @@ def run_researchers(run: OpenRun) -> dict:
     measured anyway, is never selected, and researchers start from it with
     the reviewer's reasons in ``/history``. A baseline that the task's
     validity function rejects, or whose review could not finish, still stops the run.
+
+    With ``baseline = false`` in the settings nothing is measured first.
+    Researchers start from the unscored template until a candidate is selected.
     """
     settings, research, ledger = run.settings, run.research, run.ledger
     if settings.researcher is None:
@@ -594,14 +611,15 @@ def run_researchers(run: OpenRun) -> dict:
         _prepare(run)
         _replay(run)
         rejected = settings.review["rejected_baseline"] == "continue"
-        if research.candidates:
-            research.record_candidate(BASELINE, total_repeats=repeats, measure_rejected=rejected)
-        else:
-            research.record_candidate(total_repeats=repeats, proposal={"hypothesis": "Unchanged starting files"},
-                                      measure_rejected=rejected)
-        _check_baseline(research, rejected)
+        if settings.baseline:
+            if research.candidates:
+                research.record_candidate(BASELINE, total_repeats=repeats, measure_rejected=rejected)
+            else:
+                research.record_candidate(total_repeats=repeats, proposal={"hypothesis": "Unchanged starting files"},
+                                          measure_rejected=rejected)
+            _check_baseline(research, rejected)
         while (stopped := _exhausted(run, panel)) is None:
-            parent = research.selected or BASELINE
+            parent = research.next_parent
             number = len(researcher_starts(research)) + 1
 
             def view(parent_id):
@@ -615,13 +633,13 @@ def run_researchers(run: OpenRun) -> dict:
                 blocked = _exhausted(run, panel, starting=False)
                 if blocked is not None:
                     raise StopIteration(blocked)
-                following = research.selected or BASELINE
+                following = research.next_parent
                 reset_candidate(research, following)
                 return following
 
             start, history, manifest = view(parent)
             start = replace(start, context=any(run.context.iterdir()),
-                            candidate_at=run.task.environment.candidate_at)
+                            candidate_at=run.task.environment.candidate_at, baseline=settings.baseline)
             try:
                 prompt = present_start(inputs, start)
                 if not isinstance(prompt, str) or not prompt.strip():
@@ -644,7 +662,11 @@ def run_researchers(run: OpenRun) -> dict:
         summary["error"] = failure
     else:
         summary["stopped"] = stopped
-        summary["improved"] = research.selected not in (None, BASELINE)
+        met = _target_met(run)
+        if met is not None:
+            summary["target_met"] = {"candidate_id": met, "metrics": {
+                m.name: research.evidence(met)["metrics"][m.name] for m, _ in research.objective.target}}
+        summary["improved"] = research.selected not in (None, BASELINE if settings.baseline else None)
     return run.save(summary)
 
 
@@ -664,22 +686,43 @@ def _check_baseline(research: Research, measure_rejected: bool) -> None:
     raise RuntimeError("The baseline is not valid and fully measured, so no researcher was started")
 
 
+def _complete(run: OpenRun, candidate_id: str) -> bool:
+    """Whether a candidate is valid, feasible and measured on every case and repeat this run asks for."""
+    evidence = run.research.evidence(candidate_id)
+    return (run.research.measured(candidate_id) and evidence.get("task_completed") is True
+            and evidence.get("feasible") is True and evidence.get("total_repeats", 0) >= run.settings.repeats)
+
+
+def _target_met(run: OpenRun) -> str | None:
+    """The candidate that meets the objective's whole target: the selected one if it does, else the first."""
+    research = run.research
+    order = ([research.selected] if research.selected else []) + list(research.candidates)
+    return next((candidate_id for candidate_id in order if _complete(run, candidate_id)
+                 and research.objective.meets_target(research.evidence(candidate_id)["metrics"])), None)
+
+
 def _exhausted(run: OpenRun, panel: int, starting: bool = True) -> str | None:
     """Say why no other proposal should be made, or None when one more fits.
 
-    That is a selected candidate at the objective's ``score_ceiling``, or a used budget.
+    That is a selected candidate at the objective's ``score_ceiling``, any
+    candidate that meets its ``target``, or a used budget.
 
     ``starting=False`` asks about another proposal within a session that is
     already running, which needs no further researcher start.
     """
     research, ledger = run.research, run.ledger
     ceiling, selected = research.objective.score_ceiling, research.selected
-    if ceiling is not None and selected is not None and research.measured(selected):
-        evidence = research.evidence(selected)
-        if (evidence.get("task_completed") is True and evidence.get("feasible") is True
-                and evidence.get("total_repeats", 0) >= run.settings.repeats
-                and evidence.get("score") is not None and evidence["score"] >= ceiling):
+    if ceiling is not None and selected is not None and _complete(run, selected):
+        score = research.evidence(selected).get("score")
+        if score is not None and score >= ceiling:
             return "best possible score reached"
+    met = _target_met(run)
+    if met is not None:
+        values = research.evidence(met)["metrics"]
+        reason = f"target met by {met}: " + ", ".join(
+            f"{m.name} {values[m.name]:g}" for m, _ in research.objective.target)
+        # The target does not change the ranking, so another candidate may still be selected.
+        return reason if met == selected else f"{reason}; {selected} ranks higher and stays selected"
     if starting and ledger.remaining("researcher") < 1:
         return "researcher starts used"
     if research.proposals >= run.settings.limits.max_candidates:
