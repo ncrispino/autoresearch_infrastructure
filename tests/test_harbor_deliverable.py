@@ -700,7 +700,9 @@ def test_the_researcher_is_told_what_its_network_reaches_and_the_policy_is_in_th
     assert plan["inputs"]["environment"]["harbor"] is not None
 
 
-def test_each_agent_start_writes_the_agent_network_policy_into_its_harbor_task(tmp_path, monkeypatch):
+@pytest.mark.parametrize("agent_name", ["nop", "mini-swe-agent"])
+def test_each_agent_start_writes_the_agent_network_policy_into_its_harbor_task(tmp_path, monkeypatch,
+                                                                                agent_name):
     pytest.importorskip("harbor")
     from harbor.job import Job
 
@@ -717,13 +719,14 @@ def test_each_agent_start_writes_the_agent_network_policy_into_its_harbor_task(t
         {"docker_image": "sha256:" + "a" * 64}, None, tmp_path / "prepared.json",
         agent_network={"network_mode": "allowlist", "allowed_hosts": ["web"]})
     monkeypatch.setattr(launch.harbor_environment, "_image_present", lambda image: True)
-    run_filesystem_agent(agent={"name": "nop", "model_name": "fixture"}, image=None, instruction="Fixture",
+    run_filesystem_agent(agent={"name": agent_name, "model_name": "fixture"}, image=None, instruction="Fixture",
                          readonly={}, workspace=tmp_path / "workspace", evidence=tmp_path / "evidence",
                          jobs_root=tmp_path / "jobs", environment=environment)
     import tomllib
 
     written = tomllib.loads((tmp_path / "evidence/filesystem-task/task.toml").read_text())
     assert written["agent"]["network_mode"] == "allowlist" and written["agent"]["allowed_hosts"] == ["web"]
+    assert "skills_dir" not in written["environment"]
 
 
 PROBE_AGENT = '''
@@ -741,7 +744,7 @@ PROBE = ("python -c \\"import sys, urllib.request\\n"
 
 
 class Probe(BaseAgent):
-    capabilities = AgentCapabilities(skills=True)  # ARI's generated task always names a skills directory
+    capabilities = AgentCapabilities(skills=True)
 
     @staticmethod
     def name():

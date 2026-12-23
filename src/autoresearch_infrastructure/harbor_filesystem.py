@@ -186,8 +186,8 @@ def run_filesystem_agent(
     ``environment`` is an optional ``HarborEnvironment``: its ``[environment]``
     settings, prepared image and services replace the plain ``image``
     container, and its ``[agent]`` network policy applies while the agent
-    runs. ARI's working directory, skills directory and isolation overlay
-    still apply. Every container is deleted with its volumes when its job
+    runs. ARI's working directory, supported skills directory and isolation
+    overlay still apply. Every container is deleted with its volumes when its job
     ends, so only the workspace outlives a start.
 
     ``candidate_at`` mounts the workspace's ``candidate`` directory,
@@ -209,12 +209,13 @@ def run_filesystem_agent(
     from harbor.models.trial.config import AgentConfig, EnvironmentConfig, TaskConfig, VerifierConfig
 
     agent = AgentConfig.model_validate(agent).model_copy(deep=True)
+    agent_class = AgentFactory.get_agent_class_from_config(agent)
     if not isinstance(role, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", role):
         raise ValueError("Filesystem agent role must be a safe job label")
     if any(server.name == "autoresearch" for server in agent.mcp_servers):
         raise ValueError("The autoresearch MCP server name is reserved for the candidate recorder")
     if recorder is not None:
-        if not AgentFactory.get_agent_class_from_config(agent).capabilities.mcp_servers:
+        if not agent_class.capabilities.mcp_servers:
             raise ValueError("A candidate recorder requires native Harbor MCP support")
         if not callable(getattr(recorder, "dispatch_record_candidate", None)):
             raise ValueError("The candidate recorder must expose dispatch_record_candidate")
@@ -231,8 +232,11 @@ def run_filesystem_agent(
         settings = {"docker_image": image, "cpus": 1, "memory_mb": 4096}
         (task / "environment").mkdir(parents=True)
     (task / "instruction.md").write_text(instruction, encoding="utf-8")
+    task_environment = {**settings, "workdir": "/workspace"}
+    if agent_class.capabilities.skills:
+        task_environment["skills_dir"] = "/tmp/harbor-skills"
     (task / "task.toml").write_text(FilesystemTask(
-        environment={**settings, "workdir": "/workspace", "skills_dir": "/tmp/harbor-skills"},
+        environment=task_environment,
         agent=agent_network,
     ).model_dump_toml(), encoding="utf-8")
     mounts = []
