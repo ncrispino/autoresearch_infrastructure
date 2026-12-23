@@ -19,6 +19,7 @@ from pathlib import Path
 from . import history_view
 from .inputs import Memory, Start
 from .persistence import remove_tree, sha256_file, write_json
+from .research import SEED
 from .search import researcher_starts
 
 
@@ -100,6 +101,10 @@ def prepare(research, memory: Memory, *, number: int, parent_id: str, repeats: i
     return start, view, manifest
 
 
+def _parent(parent_id: str | None) -> str:
+    return "the starting files" if parent_id in (None, SEED) else parent_id
+
+
 def _log(index: dict) -> str:
     """A research log written from the controller's own records, oldest candidate first."""
     lines = ["# Research log", "",
@@ -109,7 +114,7 @@ def _log(index: dict) -> str:
         evaluation = entry.get("evaluation") or {}
         validity = entry.get("validity") or {}
         lines += [
-            f"## {entry['id']} (from {entry.get('parent_id') or 'the starting files'})",
+            f"## {entry['id']} (from {_parent(entry.get('parent_id'))})",
             "",
             f"- Hypothesis: {proposal.get('hypothesis', '-')}",
             f"- Mechanism: {proposal.get('mechanism', '-')}",

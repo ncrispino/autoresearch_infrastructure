@@ -42,14 +42,19 @@ from .validity import ValidityVerdict, VerdictError
 _SESSION = "research"
 _SAFE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,119}")
 BASELINE = "candidate-0001"
+SEED = "seed"  # the frozen starting files, when named as a parent
 
 
 class DuplicateCandidateError(ValueError):
-    """The submitted files are identical to a saved candidate's. Nothing was saved or spent."""
+    """The submitted files are identical to a saved candidate's, or to an unscored template (``"seed"``).
+
+    Nothing was saved or spent.
+    """
 
     def __init__(self, candidate_id: str):
         self.candidate_id = candidate_id
-        super().__init__(f"These files are identical to {candidate_id}, so nothing was recorded or spent. "
+        same = "the starting template" if candidate_id == SEED else candidate_id
+        super().__init__(f"These files are identical to {same}, so nothing was recorded or spent. "
                          "Change them before submitting")
 
 
@@ -77,6 +82,10 @@ class Research(EvaluationLifecycle):
     One process writes an output at a time. The evaluator and validity callbacks
     are trusted Python: this class never imports or runs candidate files, so an
     evaluator that executes them must isolate that execution itself.
+
+    ``baseline=False`` says that the starting files are an unscored template, not
+    a solution to measure. They are never a candidate: recording them unedited is
+    refused, and a candidate recorded without a parent has the parent ``"seed"``.
     """
 
     SCHEMA = "autoresearch_infrastructure-1"
@@ -96,7 +105,10 @@ class Research(EvaluationLifecycle):
         conditions: tuple[str, ...] = ("default",),
         progress: Callable[[dict], None] | None = None,
         extends: Path | None = None,
+        baseline: bool = True,
     ):
+        if type(baseline) is not bool:
+            raise ValueError("baseline must be true or false")
         if progress is not None and not callable(progress):
             raise ValueError("progress must be a callable observer or None")
         names = (*tasks, *conditions)
@@ -130,6 +142,7 @@ class Research(EvaluationLifecycle):
 
         seed_payload = snapshot(Path(seed))
         seed_hash = digest(seed_payload)
+        self.seed_hash, self.baseline = seed_hash, baseline
         if isinstance(validity, LLMValidity):
             validity = validity.for_output(self.output, baseline=self.root / "seed", baseline_hash=seed_hash)
         self.validity = validity
@@ -142,6 +155,7 @@ class Research(EvaluationLifecycle):
             "limits": {"max_repeats": limits.max_repeats, "selection_repeats": limits.selection_repeats},
             "evaluation_config": evaluation_config,
             "seed_hash": seed_hash,
+            **({} if baseline else {"baseline": False}),
             "tasks": tasks,
             "conditions": conditions,
             "evaluator": code_identity(evaluator),
@@ -214,6 +228,7 @@ class Research(EvaluationLifecycle):
                 "objective": self.objective.identity(),
                 "metrics": [asdict(m) for m in self.metrics],
                 "affected_tasks": list(self.tasks),
+                **({} if self.baseline else {"template": self.template}),
             },
             "contract_hash": self.contract_hash,
             "status": "active",
@@ -343,6 +358,16 @@ class Research(EvaluationLifecycle):
         return self._session(_SESSION)["new_proposals"]
 
     @property
+    def template(self) -> dict | None:
+        """The unscored starting files: their parent ID and hash. None when they are measured as a baseline."""
+        return None if self.baseline else {"id": SEED, "source_hash": self.seed_hash}
+
+    @property
+    def next_parent(self) -> str:
+        """What the next candidate is made from: the selected one, else the baseline or the template."""
+        return self.selected or (BASELINE if self.baseline else SEED)
+
+    @property
     def selected(self) -> str | None:
         """The best valid, feasible, fully measured candidate so far."""
         return self._session(_SESSION)["selected"].get(self.contract_hash)
@@ -376,7 +401,11 @@ class Research(EvaluationLifecycle):
             not validity.get("controller_error"))
 
     def candidate_files(self, candidate_id: str) -> Path:
-        """The read-only snapshot of a saved candidate, checked against its hash."""
+        """The read-only snapshot of a saved candidate, or of ``"seed"``, checked against its hash."""
+        if candidate_id == SEED:
+            if digest(snapshot(self.root / "seed")) != self.seed_hash:
+                raise ValueError("Saved starting files changed")
+            return self.root / "seed"
         return self._verified_candidate_path(_SESSION, candidate_id)
 
     def evaluation_artifacts(self, candidate_id: str) -> tuple[EvaluationArtifact, ...]:
@@ -522,7 +551,7 @@ class Research(EvaluationLifecycle):
                     "limit": limits.max_candidates,
                     "used": self.proposals,
                     "remaining": limits.max_candidates - self.proposals,
-                    "including_baseline": True,
+                    "including_baseline": self.baseline,
                 },
                 "evaluations": {
                     "limit": limits.max_evaluations,
@@ -621,11 +650,15 @@ class Research(EvaluationLifecycle):
             raise ValueError("Candidate proposal limit reached")
         if proposal is not None and not isinstance(proposal, dict):
             raise ValueError("proposal must be JSON metadata")
+        if parent_id is None and not self.baseline:
+            parent_id = SEED
         digest(proposal)  # Reject metadata that cannot be saved before changing state.
         parent = self._candidate_payload(_SESSION, parent_id)
         ignored = []
         payload = snapshot(self.workspace, ignored)
         source_hash = digest(payload)
+        if not self.baseline and source_hash == self.seed_hash:
+            raise DuplicateCandidateError(SEED)
         for saved_id, saved in session["candidates"].items():
             if saved["source_hash"] == source_hash and not allow_duplicate:
                 raise DuplicateCandidateError(saved_id)

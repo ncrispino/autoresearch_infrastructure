@@ -85,7 +85,8 @@ with the Harbor task's grader as the evaluator.
 
 ## Run settings
 
-Run settings are one TOML file, `run.toml`, with six tables and no others:
+Run settings are one TOML file, `run.toml`, with six tables, and two switches
+above them, `reviewer = false` and `baseline = false`:
 
 | Table | Contents |
 | --- | --- |
@@ -115,7 +116,7 @@ tables. Then the task's `validity` function alone decides validity. Settings tha
 running without a settings file.
 
 The limits also fix the agent starts: at most one reviewer start for each candidate, and
-one researcher start for each candidate after the baseline. Verdict retries have
+one researcher start for each candidate except the baseline. Verdict retries have
 their own `reviewer_retry` starts, `verdict_retries` for each candidate, so they
 never use a start meant for a later candidate. See
 [Starts and the ledger](#starts-and-the-ledger).
@@ -131,6 +132,34 @@ that supports MCP servers and ATIF trajectories. Credentials and agent options
 use Harbor's own configuration. The
 [curve-fitting settings](examples/curve-fitting/run.toml) are a complete example
 with agents, and [local.toml](examples/curve-fitting/local.toml) is one without.
+
+### Start from a template
+
+By default `ari run` measures the unchanged starting files first, as the baseline
+`candidate-0001`. Some tasks have nothing to measure yet: the starting files are a
+scaffold, and a researcher writes the first working solution. For those, write this
+above the tables:
+
+```toml
+baseline = false
+```
+
+- The starting files are then a template. They are frozen and hashed as usual, but are
+  never a candidate: they use no candidate, review or evaluation, have no score and
+  cannot be selected. They may fail the task's validity function.
+- `candidates` counts only real submissions, and each may have a researcher start. So
+  `candidates = 1` allows one researcher to submit one solution.
+- Every researcher starts from the template until a candidate is selected, and from
+  the selected candidate after that. If none qualifies, `selected` is null.
+- Submitting the template unedited is refused and uses no candidate.
+- A candidate made from the template has the parent `"seed"`. The run summary has a
+  `template` entry with its hash, and the viewer says that there is no baseline.
+- `rejected_baseline` and `trust_seed` are about the baseline, so they are refused here.
+- The switch is part of the experiment's setup. Reopening or extending a run with a
+  different one is refused, and `ari import` needs both runs to use the same.
+
+`ari record` works the same way: the first call needs an edited workspace. In Python,
+pass `ari.Research(..., baseline=False)`.
 
 ### The evaluation limit
 
@@ -269,7 +298,7 @@ Two limits rule some of these out:
 | --- | --- |
 | `ari check TASK --output DIR` | Opens the task and prints its budget and who reviews. Starts nothing. |
 | `ari record TASK --output DIR` | Saves the workspace as a candidate, then reviews and evaluates it. Use it for your own edits. |
-| `ari run TASK --output DIR` | Evaluates the baseline, then starts researchers until a budget runs out or the [best possible score or target](#metrics-objectives-and-bounds) is reached. This calls your models. |
+| `ari run TASK --output DIR` | Evaluates the baseline, unless the settings say [`baseline = false`](#start-from-a-template), then starts researchers until a budget runs out or the [best possible score or target](#metrics-objectives-and-bounds) is reached. This calls your models. |
 | `ari extend TASK --from SRC --output DIR` | Continues the finished run `SRC` in a new directory with the larger limits of `--config`. Starts nothing; run `ari run` on `DIR` next. See [Extend a finished run](#extend-a-finished-run). |
 | `ari import TASK --from SRC --output DIR` | Starts a new run that reviews and evaluates the candidates of `SRC` again under this task. Starts nothing; `ari run` on `DIR` does the work. |
 | `ari prepare TASK --output DIR` | Builds or resolves the task's Harbor environments and, for a Harbor deliverable task, its grader image, and records them. It also checks that the seed is what the task's image ships. Starts no agent. `run` and `record` do this first themselves. |
@@ -871,7 +900,7 @@ follow from the run settings:
 
 | Kind | Used by | Limit |
 | --- | --- | --- |
-| `researcher` | Each researcher start. | `candidates` minus one, because the baseline needs no researcher. |
+| `researcher` | Each researcher start. | `candidates` minus one, because the baseline needs no researcher. `candidates` with `baseline = false`. |
 | `reviewer` | Each review. | `candidates`, also with `trust_seed`, where the baseline uses none. |
 | `reviewer_retry` | Each extra start that fixes an unreadable verdict. | `candidates` times `verdict_retries`. |
 | `solver_trial` | Each Harbor trial that a Harbor evaluator runs. | Named by the task. |
@@ -1717,7 +1746,7 @@ best. When reading it, keep these in mind:
 
 - A candidate with no completed measurement is left out of the chart and never
   plotted as zero.
-- The validity counts exclude the baseline, and the valid percentage uses
+- The validity counts exclude the baseline, if the run has one, and the valid percentage uses
   reviewed proposals only.
 - SVG, PNG and JPEG files that the evaluator saved in `context.artifacts` are
   shown when their saved hash verifies. The page embeds images up to 1 MB each

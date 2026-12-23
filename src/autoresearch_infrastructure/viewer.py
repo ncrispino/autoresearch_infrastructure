@@ -1213,6 +1213,8 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                 "objective_policy": spec.get("objective"),
                 "metrics": spec.get("metrics", []),
                 "affected_tasks": affected,
+                # Set when the starting files are an unscored template, so no candidate is a baseline.
+                "template": spec.get("template"),
                 "status": session.get("status"),
                 "phase_index": session.get("phase_index"),
                 "instance_id": session.get("instance_id") or spec.get("instance_id") or session_id,

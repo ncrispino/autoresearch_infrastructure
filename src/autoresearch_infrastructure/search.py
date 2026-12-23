@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .coding_agent import native_agent_cost
 from .persistence import sha256_file, write_json
-from .research import DuplicateCandidateError
+from .research import SEED, DuplicateCandidateError
 from .source_tree import snapshot, task_context_digest
 
 RESEARCHER_PROTOCOL = Template(Path(__file__).with_name("researcher-protocol.md").read_text())
@@ -33,11 +33,19 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
     the text is the standard one: every candidate under ``/history``.
     """
     rows, evidence = "", f"Read its evidence at `/history/candidates/{parent_id}/` before editing."
+    starting, copied = f"The unchanged baseline is `candidate-0001`. Your starting version is `{parent_id}`.", None
+    if parent_id == SEED:
+        starting = ("You start from the task's template. It is unfinished, so it was never reviewed or measured, "
+                    "and no candidate is selected yet.")
+        copied = "the task's template"
+        evidence = "If `/history` lists earlier candidates, read why they were not selected before editing."
+    elif start is not None and not start.baseline:
+        starting = f"This run began from an unmeasured template. Your starting version is `{parent_id}`."
     if start is not None:
         if start.visible is not None:
             shown = "no earlier candidates" if not start.visible else (
                 f"only {len(start.visible)} earlier candidate(s): " + ", ".join(f"`{c}`" for c in start.visible))
-            evidence = (evidence if parent_id in start.visible else
+            evidence = (evidence if parent_id in (SEED, *start.visible) else
                         "Its record is not shown.") + f" In this run `/history` holds {shown}."
         if start.preloaded:
             rows += ("\n| `/history/preloaded/` | Read-only records from earlier experiments, for reference. "
@@ -54,14 +62,14 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
     context = start is None or start.context
     history_row, evidence_guide = _ARCHIVE if start is not None and start.layout == "archive" else _COMPACT
     candidate = candidate_path(start)
-    candidate_row = (f"| `{candidate}/` | Your editable solution, copied from `{parent_id}`. Only this directory "
+    candidate_row = (f"| `{candidate}/` | Your editable solution, copied from {copied or f'`{parent_id}`'}. Only this directory "
                      "is submitted. |\n")
     if candidate != CANDIDATE:
         candidate_row += ("| `/workspace/` | Your working directory, for notes and scratch files. It is not "
                           "submitted. |\n")
     return goal.rstrip() + "\n\n" + RESEARCHER_PROTOCOL.substitute(
         candidate_row=candidate_row, history_row=history_row, evidence_guide=evidence_guide,
-        parent_id=parent_id, repeats=repeats, memory_rows=rows, parent_evidence=evidence,
+        starting_version=starting, repeats=repeats, memory_rows=rows, parent_evidence=evidence,
         context_row="| `/context/` | Read-only task material. |\n" if context else "",
         readonly="`/context` and `/history` are" if context else "`/history` is",
         after_recording=_ONE_SUBMISSION if submissions == 1 else _SEVERAL_SUBMISSIONS.format(
@@ -162,10 +170,12 @@ class SubmissionRecorder:
                 self.closed = str(stop.value)
         if self.closed:
             return {**result, "next": None, "stopped": self.closed}
+        best = ("the starting template, because no candidate is selected yet" if self.parent_id == SEED
+                else f"{self.parent_id}, the best candidate so far")
         # Say plainly that the session goes on: a null count read as "none left" ended a real session early.
         following = {"parent_id": self.parent_id,
                      "note": f"This session continues. {self.candidate}/ now holds a fresh copy of "
-                             f"{self.parent_id}, the best candidate so far. Edit it and submit again; the reply to "
+                             f"{best}. Edit it and submit again; the reply to "
                              "that submission says whether another fits the budget."}
         if self.limit is not None:
             following["remaining_in_this_session"] = self.limit - self.attempts
@@ -229,7 +239,7 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
     described = {
         **(record or {}),
         "parent_id": parent_id,
-        "parent_hash": research.candidates[parent_id]["source_hash"],
+        "parent_hash": research.seed_hash if parent_id == SEED else research.candidates[parent_id]["source_hash"],
         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
     }
     try:

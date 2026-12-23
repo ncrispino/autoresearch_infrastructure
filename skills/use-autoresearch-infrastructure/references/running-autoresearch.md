@@ -92,7 +92,7 @@ the number of proposals you want and `C` the number of cases.
 
 | `[limits]` key | Set it to |
 | --- | --- |
-| `candidates` | At least `P + 1`, for the baseline. Rejected candidates count too. |
+| `candidates` | At least `P + 1`, for the baseline, or `P` with `baseline = false`. Rejected candidates count too. |
 | `evaluations` | Leave it out for no limit, so `candidates` and `repeats` bound the run. To cap the total, at least `candidates × C × repeats`. |
 | `repeats` | How many times each candidate is measured on each case. The default is 1. |
 | `parallel` | How many evaluations run at a time. The default is 1. |
@@ -110,7 +110,7 @@ follow from the limits:
 
 | Start kind | Most starts in one run directory |
 | --- | --- |
-| `researcher` | `candidates - 1` |
+| `researcher` | `candidates - 1`, or `candidates` with `baseline = false` |
 | `reviewer` | `candidates`, because the baseline is reviewed too. With `trust_seed = true` under `[review]` the unchanged baseline uses none. |
 | `solver_trial` | `evaluations`, in a task built with `ari.bases` |
 | `solver_session` | `evaluations` × `max_sessions`, in an `ari.bases.harbor_harness` task |
@@ -202,7 +202,7 @@ Then use one of two commands:
 - `ari record` saves the current workspace as a candidate, then reviews and
   evaluates it. Use it for edits you make yourself or from a script. The first
   call records the baseline.
-- `ari run` measures the baseline, then starts researchers until a budget runs
+- `ari run` measures the baseline, unless the settings say `baseline = false`, then starts researchers until a budget runs
   out. Each researcher starts from the selected candidate, which is the best
   valid, fully measured candidate so far, and may submit one candidate. This
   command may incur charges, so run it only with the user's approval.

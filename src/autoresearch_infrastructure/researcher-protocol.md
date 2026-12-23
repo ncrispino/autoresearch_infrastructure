@@ -6,7 +6,7 @@ $candidate_row$context_row| `/history/index.json` | Read-only summary of earlier
 $history_row
 | `/tmp/` | Scratch space. Nothing here is submitted. |$memory_rows
 
-The unchanged baseline is `candidate-0001`. Your starting version is `$parent_id`.
+$starting_version
 $parent_evidence
 $evidence_guide A score alone does not explain its cause.
 

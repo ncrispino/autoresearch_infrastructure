@@ -293,8 +293,9 @@ def _ari_notes(run: Run, deliverable: str, elsewhere: bool, harbor: Path | None,
     if researcher:
         seconds = run.settings.researcher.get("override_timeout_sec") or limit or 600
         limits = run.settings.limits
-        # The baseline takes one candidate and one panel of evaluations; a proposal needs both.
-        proposals = max(0, min(limits.max_candidates - 1, capacity(limits.max_evaluations) // max(panel, 1) - 1))
+        # The baseline, if any, takes one candidate and one panel of evaluations; a proposal needs both.
+        proposals = max(0, min(limits.max_candidates, capacity(limits.max_evaluations) // max(panel, 1))
+                        - run.settings.baseline)
         notes["ari_budget"] = (f"This session may run up to {_duration(seconds)}; a later session gets the same. "
                                f"The run can score up to {proposals} proposal{'' if proposals == 1 else 's'}.")
     return notes

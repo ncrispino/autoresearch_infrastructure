@@ -195,6 +195,8 @@ def _print(summary: dict) -> None:
         limits = summary["start_limits"]
         print("Agent starts:", ", ".join(f"{kind} {_used(used, limits[kind])}" for kind, used in summary["starts"].items()))
     print("Review:", summary["review"])
+    if "template" in summary:
+        print("Starting files: an unscored template (baseline = false)")
     if "extends" in summary:
         lineage = summary["extends"]
         print(f"Extends: {lineage['source']} ({len(lineage['imported_candidates'])} candidates imported)")

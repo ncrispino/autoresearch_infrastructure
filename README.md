@@ -102,7 +102,8 @@ grade every candidate on several fixed inputs. See
 | Run directory | `--output` | Everything a run produces: each saved version, its review, its measurements, the agents' logs and a results page. |
 
 A saved version of the deliverable is called a *candidate*. The unchanged
-starting files are the *baseline*. Three kinds of agent can take part:
+starting files are the *baseline*, measured first unless you
+[start from a template](reference.md#start-from-a-template). Three kinds of agent can take part:
 
 - The **researcher** reads the instructions, edits the files and submits candidates.
 - The **reviewer** judges each candidate against every rule. It reads the same

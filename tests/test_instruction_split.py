@@ -229,3 +229,15 @@ def test_unlimited_evaluations_leave_the_candidates_to_bound_the_proposals(tmp_p
     run = launch.open_run(tmp_path / "task", settings, tmp_path / "run", "sha256:" + "a" * 64)
     with run.research:
         assert run.inputs.named_environment["ari_budget"].endswith("The run can score up to 3 proposals.")
+
+
+def test_without_a_baseline_every_candidate_is_a_proposal(tmp_path):
+    pytest.importorskip("harbor")
+    from autoresearch_infrastructure import launch
+
+    deliverable_task(tmp_path)
+    settings = tmp_path / "task/settings.toml"
+    settings.write_text("baseline = false\n" + settings.read_text())
+    run = launch.open_run(tmp_path / "task", settings, tmp_path / "run", "sha256:" + "a" * 64)
+    with run.research:
+        assert run.inputs.named_environment["ari_budget"].endswith("The run can score up to 4 proposals.")
