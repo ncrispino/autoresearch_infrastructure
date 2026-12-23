@@ -136,7 +136,7 @@ with agents, and [local.toml](examples/curve-fitting/local.toml) is one without.
 
 By default a run may start any number of evaluations, because the other limits
 already bound it: `candidates` x cases x `repeats` when none fails. Agent starts,
-a `score_ceiling` and any limit your evaluator sets itself still apply too. To
+a `score_ceiling` or `target` and any limit your evaluator sets itself still apply too. To
 cap the total, set `evaluations` to a number, or `ari.Limits(max_evaluations=12)`
 in Python; a candidate that no longer fits is not started.
 
@@ -269,7 +269,7 @@ Two limits rule some of these out:
 | --- | --- |
 | `ari check TASK --output DIR` | Opens the task and prints its budget and who reviews. Starts nothing. |
 | `ari record TASK --output DIR` | Saves the workspace as a candidate, then reviews and evaluates it. Use it for your own edits. |
-| `ari run TASK --output DIR` | Evaluates the baseline, then starts researchers until a budget runs out or the [best possible score](#metrics-objectives-and-bounds) is reached. This calls your models. |
+| `ari run TASK --output DIR` | Evaluates the baseline, then starts researchers until a budget runs out or the [best possible score or target](#metrics-objectives-and-bounds) is reached. This calls your models. |
 | `ari extend TASK --from SRC --output DIR` | Continues the finished run `SRC` in a new directory with the larger limits of `--config`. Starts nothing; run `ari run` on `DIR` next. See [Extend a finished run](#extend-a-finished-run). |
 | `ari import TASK --from SRC --output DIR` | Starts a new run that reviews and evaluates the candidates of `SRC` again under this task. Starts nothing; `ari run` on `DIR` does the work. |
 | `ari prepare TASK --output DIR` | Builds or resolves the task's Harbor environments and, for a Harbor deliverable task, its grader image, and records them. It also checks that the seed is what the task's image ships. Starts no agent. `run` and `record` do this first themselves. |
@@ -539,7 +539,7 @@ objective = ari.Objective(score, tie_breakers=(LATENCY,), metrics=(QUALITY, TOKE
 `ari.Metric(name, direction="max", minimum=None, maximum=None, bounds_scope="each")`
 declares one measurement and, optionally, a bound on it.
 
-`ari.Objective(score, direction=None, tie_breakers=(), description="", metrics=None, score_ceiling=None)`
+`ari.Objective(score, direction=None, tie_breakers=(), description="", metrics=None, score_ceiling=None, target=None)`
 ranks candidates. `score` is a metric, or a function of the metric values that
 returns one finite number. A function is maximized unless `direction="min"`. When
 scores tie, the tie-breaker metrics decide in order. A bare `Metric` works as an
@@ -550,8 +550,28 @@ success rate. `ari run` then stops, with `stopped` set to `"best possible score
 reached"`, once the selected candidate reaches it. That candidate must be valid,
 feasible and measured on every case and repeat, so one lucky repeat does not stop
 a run. It needs a maximized objective without tie-breakers. The two base tasks
-that score a success rate set it to 1 themselves. Without a ceiling, a run
-continues to its limits.
+that score a success rate set it to 1 themselves. Without a ceiling or a target, a
+run continues to its limits.
+
+`target` says what is good enough when that takes more than one metric, or when the
+objective has tie-breakers, is minimized or is a function:
+
+```python
+objective = ari.Objective(MISSES, tie_breakers=(GAIN, COMPLETENESS), metrics=(MISSES, GAIN, DROP, COMPLETENESS),
+                          target={MISSES: 0, GAIN: 0.75, DROP: 0.75})
+```
+
+- Each value is an "at most" for a metric that is minimized and an "at least" for one
+  that is maximized. It is compared with the metric's mean over all cases and repeats.
+- `ari run` stops once one candidate meets every target. That candidate must be valid,
+  feasible and measured on every case and repeat. Values from different candidates are
+  never combined.
+- `stopped` names that candidate and its values, and the summary's `target_met` holds
+  the same as data.
+- The ranking does not change, so another candidate may rank higher without meeting the
+  target. `stopped` then says so, and that candidate stays selected.
+- Researchers are told the target. It is part of the experiment's setup, so changing it
+  needs a new run.
 
 `metrics` lists every metric the evaluator returns. Pass it when `score` is a
 function, or when the evaluator returns metrics that the score and the

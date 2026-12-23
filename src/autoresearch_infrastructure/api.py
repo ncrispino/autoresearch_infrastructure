@@ -127,6 +127,12 @@ class Objective:
     or when ``score`` is a function. ``score_ceiling`` is the best score
     possible, when one is known: an automated search stops once an eligible, fully
     measured candidate reaches it.
+
+    ``target`` maps metrics to values that are good enough together, such as
+    ``{MISSES: 0, GAIN: 0.75}``: at most the value for a metric that is
+    minimized, at least it for one that is maximized. An automated search stops
+    once one eligible, fully measured candidate meets all of them. It does not
+    change the ranking, so it works with tie-breakers and score functions.
     """
 
     score: Metric | Callable[[MetricValues], float]
@@ -135,6 +141,7 @@ class Objective:
     description: str = ""
     metrics: tuple[Metric, ...] | None = None
     score_ceiling: float | None = None
+    target: Mapping[Metric, float] | tuple[tuple[Metric, float], ...] | None = None  # saved as pairs
 
     def __post_init__(self):
         if not isinstance(self.score, Metric) and not callable(self.score):
@@ -166,10 +173,38 @@ class Objective:
             raise ValueError("Objective description must be text")
         if self.metrics is not None:
             MetricSchema(self.metrics)
+        if self.target is not None:
+            object.__setattr__(self, "target", self._target_pairs(self.target))
+
+    def _target_pairs(self, target) -> tuple[tuple[Metric, float], ...]:
+        try:
+            target = dict(target)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("A target maps Metric objects to numbers") from exc
+        if not target or any(not isinstance(metric, Metric) for metric in target):
+            raise ValueError("A target maps one or more Metric objects to numbers")
+        pairs = tuple((metric, _number(value, f"Target for {metric.name}")) for metric, value in target.items())
+        for metric, value in pairs:
+            if (metric.direction == "max" and metric.maximum is not None and value > metric.maximum) or (
+                metric.direction == "min" and metric.minimum is not None and value < metric.minimum
+            ):
+                raise ValueError(f"The target for {metric.name} is outside its bounds, so no candidate can meet it")
+        return pairs
+
+    def meets_target(self, metrics: Mapping[str, float]) -> bool:
+        """Whether one candidate's mean metrics, by name, meet every target. False without a target."""
+        return bool(self.target) and all(
+            metrics[m.name] >= value if m.direction == "max" else metrics[m.name] <= value for m, value in self.target)
 
     @property
     def referenced_metrics(self):
+        """The metrics that rank candidates, as far as they are declared."""
         return ((self.score,) if isinstance(self.score, Metric) else ()) + self.tie_breakers
+
+    @property
+    def named_metrics(self):
+        """Every metric the objective names: those that rank candidates, then those only in its target."""
+        return tuple(dict.fromkeys((*self.referenced_metrics, *(metric for metric, _ in self.target or ()))))
 
     @property
     def label(self):
@@ -182,6 +217,7 @@ class Objective:
             else {"function": code_identity(self.score)},
             "direction": self.direction,
             **({} if self.score_ceiling is None else {"score_ceiling": self.score_ceiling}),
+            **({} if self.target is None else {"target": {m.name: value for m, value in self.target}}),
             "tie_breakers": [asdict(m) for m in self.tie_breakers],
             "aggregation": "score-of-equal-metric-means",
         }

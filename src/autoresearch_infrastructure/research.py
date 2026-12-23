@@ -110,10 +110,10 @@ class Research(EvaluationLifecycle):
             metrics = objective.metrics
         if metrics is None and not isinstance(objective.score, Metric):
             raise ValueError("A score function requires an explicit metrics=(...) declaration")
-        declared = metrics if metrics is not None else tuple(dict.fromkeys(objective.referenced_metrics))
+        declared = metrics if metrics is not None else objective.named_metrics
         self.schema = MetricSchema(declared)
-        if any(m not in self.schema.metrics for m in objective.referenced_metrics):
-            raise ValueError("The objective and tie-breakers must use declared metric definitions")
+        if any(m not in self.schema.metrics for m in objective.named_metrics):
+            raise ValueError("The objective, its tie-breakers and its target must use declared metric definitions")
 
         self.metrics = self.schema.metrics
         self.objective = objective
