@@ -15,6 +15,17 @@ def dispatcher(runner, name):
     return call
 
 
+def call_options(runner, request: dict, announce) -> dict:
+    """How to tell a terminal client that its candidate is saved, before the evaluation ends.
+
+    A terminal harness may stop a command after seconds, while an evaluation takes
+    minutes. Its client asks for ``early`` news. It gets that only when the
+    submission is the session's one candidate, so the researcher needs no result.
+    """
+    early = request.get("early") is True and request.get("name") == "record_candidate"
+    return {"on_saved": announce} if early and getattr(runner, "limit", None) == 1 else {}
+
+
 class _UnixServer(socketserver.ThreadingUnixStreamServer):
     # Request threads are not daemons: an evaluation finishes even if its client disconnects.
     daemon_threads = False
@@ -42,8 +53,9 @@ class CandidateToolServer:
                         raise ValueError("Invalid bounded tool request")
                     value = json.loads(line)
                     call = dispatcher(outer.runner, value.get("name"))
+                    options = call_options(outer.runner, value, self.announce)
                     with outer.dispatch_lock:
-                        result = call(outer.session_id, value.get("arguments", {}))
+                        result = call(outer.session_id, value.get("arguments", {}), **options)
                 except Exception as exc:
                     result = {"error": str(exc)}
                 try:
@@ -51,6 +63,12 @@ class CandidateToolServer:
                 except (BrokenPipeError, ConnectionResetError, socket.timeout):
                     # The result is already saved by the runner; the client only missed the reply.
                     pass
+
+            def announce(self, candidate_id):
+                try:
+                    self.wfile.write(json.dumps({"saved": candidate_id}).encode() + b"\n")
+                except OSError:
+                    pass  # the client is gone; the submission goes on
 
         socket_path.parent.mkdir(parents=True, exist_ok=True)
         self.dispatch_lock = threading.Lock()

@@ -5,6 +5,13 @@ controller's socket, or, in a remote sandbox that no socket reaches, to a reques
 file that the controller collects. Run with ``--call FILE`` it sends the arguments in FILE once
 and prints the reply; ``--probe FILE`` does the same for a probe. It uses the standard library only.
 
+With ``--call``, a session's only submission does not wait for a long evaluation: once the
+controller has saved the candidate, the client says so and exits, so a harness that stops slow
+commands neither cuts it off nor has to poll. Other calls wait for the whole reply.
+
+The harness may run this without the variables that name the controller's socket or request
+directory, so both have a standard place.
+
 A probe's input file is read here, inside the container, and its contents are sent. The controller
 never opens a path that the researcher chose.
 """
@@ -91,25 +98,53 @@ def _probe_arguments(arguments: dict) -> dict:
     return {**arguments, "input": {"path": str(named), "base64": base64.b64encode(data).decode()}}
 
 
-def _call(name: str, arguments: dict) -> dict:
+_REQUESTS = "/tmp/autoresearch"
+_SOCKET = "/run/autoresearch/controller.sock"
+# Shorter than the 30 seconds that some harnesses give a command.
+_EARLY_SECONDS = 20
+
+
+def _call(name: str, arguments: dict, *, early: bool = False) -> dict:
     if name == "run_probe":
         return _call_controller(_probe_arguments(arguments), name)
-    return _feedback(_call_controller(arguments))
+    return _feedback(_call_controller(arguments, early=early))
 
 
-def _call_controller(arguments: dict, name: str = "record_candidate") -> dict:
-    requests = os.environ.get("AUTORESEARCH_REQUESTS")
+def _channel() -> tuple[str | None, str | None]:
+    """The request directory or the socket: the one the environment names, or else the one that is there."""
+    requests, target = os.environ.get("AUTORESEARCH_REQUESTS"), os.environ.get("AUTORESEARCH_SOCKET")
+    if requests or target:
+        return requests, target
+    if Path(_REQUESTS).is_dir():
+        return _REQUESTS, None
+    if Path(_SOCKET).exists():
+        return None, _SOCKET
+    raise RuntimeError("No candidate controller is reachable from here")
+
+
+def _saved_reply(candidate_id: str) -> dict:
+    return {"candidate_id": candidate_id, "status": "evaluating", "next": None,
+            "note": "Your candidate is saved, and the controller finishes its review and evaluation without you. "
+                    "This was the session's one submission: stop now. Do not wait or poll for the result."}
+
+
+def _call_controller(arguments: dict, name: str = "record_candidate", *, early: bool = False) -> dict:
+    deadline = time.monotonic() + _EARLY_SECONDS
+    requests, target = _channel()
     if requests:
-        return _call_by_file(Path(requests), arguments, name)
-    target = os.environ.get("AUTORESEARCH_SOCKET")
-    if not target:
-        raise RuntimeError("AUTORESEARCH_SOCKET is not configured")
-    request = json.dumps({"name": name, "arguments": arguments}).encode() + b"\n"
+        return _call_by_file(Path(requests), arguments, name, deadline if early else None)
+    request = json.dumps({"name": name, "arguments": arguments, **({"early": True} if early else {})}).encode() + b"\n"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.connect(target)
         connection.sendall(request)
         stream = connection.makefile("rb")
         line = stream.readline(8_000_001)
+        if early and line and set(news := json.loads(line)) == {"saved"}:
+            connection.settimeout(max(deadline - time.monotonic(), 0.1))
+            try:
+                line = stream.readline(8_000_001)
+            except TimeoutError:
+                return _saved_reply(news["saved"])
     if not line or len(line) > 8_000_000:
         raise RuntimeError("Candidate controller returned no bounded response")
     value = json.loads(line)
@@ -118,13 +153,20 @@ def _call_controller(arguments: dict, name: str = "record_candidate") -> dict:
     return value
 
 
-def _call_by_file(directory: Path, arguments: dict, tool: str) -> dict:
-    """Leave the request in a file and wait for the controller's reply beside it, for as long as it takes."""
+def _call_by_file(directory: Path, arguments: dict, tool: str, deadline: float | None = None) -> dict:
+    """Leave the request in a file and wait for the controller's reply beside it, for as long as it takes.
+
+    With a ``deadline``, only until then if the controller has said that the candidate is saved.
+    """
     name = uuid.uuid4().hex
     partial, reply = directory / f"{name}.writing", directory / f"{name}.reply"
-    partial.write_text(json.dumps({"name": tool, "arguments": arguments}), encoding="utf-8")
+    saved = directory / f"{name}.saved"
+    partial.write_text(json.dumps({"name": tool, "arguments": arguments,
+                                   **({"early": True} if deadline is not None else {})}), encoding="utf-8")
     partial.rename(directory / f"{name}.request")  # it appears whole or not at all
     while not reply.is_file():
+        if deadline is not None and time.monotonic() > deadline and saved.is_file():
+            return _saved_reply(json.loads(saved.read_text(encoding="utf-8"))["saved"])
         time.sleep(0.2)
     value = json.loads(reply.read_text(encoding="utf-8"))
     reply.unlink()
@@ -197,7 +239,7 @@ def main(argv=None) -> int:
             arguments = json.loads(file.read_text(encoding="utf-8"))
             if not isinstance(arguments, dict):
                 raise ValueError("The arguments file must contain a JSON object")
-            value = _call(name, arguments)
+            value = _call(name, arguments, early=True)
         except Exception as exc:
             value = {"error": str(exc)}
         print(json.dumps(value, ensure_ascii=False))

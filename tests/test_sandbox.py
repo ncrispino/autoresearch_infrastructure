@@ -4,6 +4,8 @@ import base64
 import json
 import os
 import shutil
+import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -12,7 +14,7 @@ pytest.importorskip("harbor")
 import sandbox_fixture
 
 import autoresearch_infrastructure as ari
-from autoresearch_infrastructure import harbor_environment, launch, sandbox
+from autoresearch_infrastructure import harbor_environment, launch, mcp_proxy, sandbox, sandbox_agent
 from autoresearch_infrastructure.coding_agent import CodingAgent
 from autoresearch_infrastructure.harbor_deliverable import (
     HarborGraderEvaluator,
@@ -186,6 +188,48 @@ echo final > candidate/a.txt; submit > one.json; grep candidate-0001 one.json
     assert seen == [("draft\n", "why\n"), ("broken\n", "why\n")]
     assert recorder.seen == [("final\n", "h")]
     assert (workspace / "after.txt").read_text() == "probe 1\ndraft\n"  # history arrives, the files stay as they were
+
+
+class SlowRecorder(Recorder):
+    limit = 1
+
+    def dispatch_record_candidate(self, session, arguments, on_saved=None):
+        if on_saved is not None:
+            on_saved(f"candidate-{len(self.seen) + 1:04d}")
+        time.sleep(2)
+        return super().dispatch_record_candidate(session, arguments)
+
+
+SUBMIT_PLAINLY = """
+echo mine > candidate/a.txt
+echo '{"candidate": "workspace", "proposal": {"hypothesis": "h", "mechanism": "m"}}' > /workspace/p.json
+"""
+
+
+def test_the_documented_command_needs_no_variables_and_does_not_wait_for_the_evaluation(tmp_path, monkeypatch):
+    client = tmp_path / "mcp_proxy.py"
+    client.write_text(Path(mcp_proxy.__file__).read_text().replace("_EARLY_SECONDS = 20", "_EARLY_SECONDS = 0.1"))
+    monkeypatch.setattr(mcp_proxy, "__file__", str(client))
+    script = SUBMIT_PLAINLY + f"""
+{sys.executable} /opt/autoresearch/mcp_proxy.py --call /workspace/p.json > reply.json
+grep evaluating reply.json; ls /tmp/autoresearch > left.txt
+"""
+    trial, recorder, workspace = session(tmp_path, script, remote(), recorder_type=SlowRecorder)
+    assert trial.exception_info is None, trial.exception_info
+    assert json.loads((workspace / "reply.json").read_text())["candidate_id"] == "candidate-0001"
+    assert ".reply" not in (workspace / "left.txt").read_text()  # the agent was done before the evaluation
+    assert recorder.seen == [("mine\n", "h")]
+
+
+def test_a_submission_sent_just_before_the_session_ends_is_recorded_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox_agent, "_WAIT", "sleep 30")  # the controller has not looked yet
+    script = SUBMIT_PLAINLY + """
+echo "{\\"name\\": \\"record_candidate\\", \\"arguments\\": $(cat /workspace/p.json)}" > request
+mv request /tmp/autoresearch/0123456789abcdef0123456789abcdef.request
+"""
+    trial, recorder, _ = session(tmp_path, script, remote())
+    assert trial.exception_info is None, trial.exception_info
+    assert recorder.seen == [("mine\n", "h")]
 
 
 def test_a_lost_reply_is_sent_again_without_recording_twice(tmp_path, monkeypatch):
