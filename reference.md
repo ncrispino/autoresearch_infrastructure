@@ -185,7 +185,7 @@ A probe is a low-fidelity check that a researcher runs on unfinished work, to se
 whether it is on the right track before it submits. A task may offer any number of
 them, each with its own name, function and limit:
 
-![A task defines two probes, quick and try_text, each with its own limit. A researcher runs them on its draft: each use counts against that probe's limit, a bad input is refused and costs nothing, and none is an evaluation. It then submits one candidate, which is evaluated and can be selected, and the limits start again.](docs/assets/probes.svg)
+![A task defines two probes, quick and try_text, each with its own function and limit, and a check_text function that raises an error for a bad input. A researcher calls them with the run_probe tool, giving the probe's name and sometimes an input file, and the reply holds the result and the uses left. It runs them on its draft: each use counts against that probe's limit, a bad input is refused and costs nothing, and none is an evaluation. It then submits one candidate, which is evaluated and can be selected, and the limits start again.](docs/assets/probes.svg)
 
 ```python
 def quick(candidate, context):
