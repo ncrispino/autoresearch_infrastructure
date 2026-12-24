@@ -118,7 +118,7 @@ class EvaluationLifecycle:
                 recovered = True
         return recovered
 
-    def dispatch_record_candidate(self, session_id: str, arguments: dict) -> dict:
+    def dispatch_record_candidate(self, session_id: str, arguments: dict, **options) -> dict:
         unknown = set(arguments) - {"candidate", "total_repeats", "parent_id", "proposal", "evaluation"}
         candidate = arguments.get("candidate")
         repeats = arguments.get("total_repeats", self.config.exploratory_repeats)
@@ -147,6 +147,7 @@ class EvaluationLifecycle:
             parent_id=parent_id,
             proposal=proposal,
             evaluation=arguments.get("evaluation"),
+            **options,
         )
 
     def _run_evaluator_panel(

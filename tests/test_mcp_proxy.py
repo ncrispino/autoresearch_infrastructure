@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -150,3 +151,64 @@ def test_compact_feedback_keeps_whether_the_session_may_submit_again():
     stopped = mcp_proxy._feedback({"candidate_id": "candidate-0004", "evidence": {}, "next": None,
                                    "stopped": "candidate limit reached"})
     assert stopped["next"] is None and stopped["stopped"] == "candidate limit reached"
+
+
+class Slow:
+    """A session's recorder: it saves the candidate at once and evaluates it for a while."""
+
+    def __init__(self, limit=1, seconds=1.0):
+        self.limit, self.seconds, self.finished = limit, seconds, []
+
+    def dispatch_record_candidate(self, session, arguments, on_saved=None):
+        if not arguments.get("proposal"):
+            raise ValueError("Record a nonempty hypothesis and mechanism")
+        if on_saved is not None:
+            on_saved("candidate-0002")
+        time.sleep(self.seconds)
+        self.finished.append(arguments)
+        return {"candidate_id": "candidate-0002", "status": "valid"}
+
+
+def call(tmp_path, monkeypatch, capsys, recorder, arguments, *, early_seconds=0.3):
+    """Run the documented command where nothing names the controller, and time it."""
+    for name in ("AUTORESEARCH_SOCKET", "AUTORESEARCH_REQUESTS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(mcp_proxy, "_REQUESTS", str(tmp_path / "absent"))
+    monkeypatch.setattr(mcp_proxy, "_SOCKET", str(tmp_path / "standard.sock"))
+    monkeypatch.setattr(mcp_proxy, "_EARLY_SECONDS", early_seconds)
+    (tmp_path / "arguments.json").write_text(json.dumps(arguments))
+    with CandidateToolServer(recorder, "research", tmp_path / "standard.sock"):
+        started = time.monotonic()
+        code = mcp_proxy.main(["--call", str(tmp_path / "arguments.json")])
+        taken = time.monotonic() - started
+    return code, json.loads(capsys.readouterr().out), taken
+
+
+SUBMISSION = {"candidate": "workspace", "proposal": {"hypothesis": "h", "mechanism": "m"}}
+
+
+def test_the_only_submission_returns_once_saved_and_is_still_evaluated(tmp_path, monkeypatch, capsys):
+    recorder = Slow()
+    code, reply, taken = call(tmp_path, monkeypatch, capsys, recorder, SUBMISSION)
+    assert code == 0 and taken < 0.9
+    assert reply["candidate_id"] == "candidate-0002" and reply["status"] == "evaluating" and "stop now" in reply["note"]
+    assert recorder.finished == [SUBMISSION]  # closing the controller waited for it
+
+
+@pytest.mark.parametrize("recorder, early_seconds", [(Slow(limit=None, seconds=0.6), 0.1), (Slow(seconds=0.1), 5)])
+def test_a_result_that_is_needed_or_quick_is_returned_whole(tmp_path, monkeypatch, capsys, recorder, early_seconds):
+    code, reply, _ = call(tmp_path, monkeypatch, capsys, recorder, SUBMISSION, early_seconds=early_seconds)
+    assert code == 0 and reply == {"candidate_id": "candidate-0002", "status": "valid"}
+
+
+def test_a_rejected_submission_is_reported_and_can_be_corrected(tmp_path, monkeypatch, capsys):
+    recorder = Slow()
+    code, reply, _ = call(tmp_path, monkeypatch, capsys, recorder, {"candidate": "workspace"})
+    assert code == 1 and reply == {"error": "Record a nonempty hypothesis and mechanism"}
+    assert call(tmp_path, monkeypatch, capsys, recorder, SUBMISSION)[0] == 0 and len(recorder.finished) == 1
+
+
+def test_a_native_tool_call_still_waits_for_the_result(tmp_path):
+    completed = run_proxy(tmp_path, Slow(seconds=0.5), SUBMISSION, stdio=True)
+    reply = json.loads(json.loads(completed.stdout.splitlines()[-1])["result"]["content"][0]["text"])
+    assert reply == {"candidate_id": "candidate-0002", "status": "valid"}

@@ -1557,6 +1557,21 @@ MCP server named `autoresearch`. A terminal agent can run
 needs a `proposal` with a `hypothesis` and a `mechanism`. The controller fixes the
 parent and the repeat count.
 
+Terminal agents such as Mini-SWE and Terminus-2 can wait only so long for one
+command, while a review and evaluation can take many minutes:
+
+- **One candidate per session, the default.** The researcher needs no result, so the
+  command returns after about 20 seconds once the candidate is saved, with
+  `"status": "evaluating"`. The researcher stops, and ARI finishes the evaluation.
+- **Several candidates per session, or [probes](#probes).** The researcher needs each
+  reply, so the command waits for it. ARI raises Mini-SWE's limit for one command
+  (30 seconds) to the researcher's timeout, unless its `config` sets
+  `environment.timeout`. That applies to every command it runs. Terminus-2 keeps the
+  command running but looks at it at least once a minute, which uses a model turn each time.
+
+A submission rejected before it is saved returns its error at once and can be corrected.
+Agents that call the MCP tool directly always get the whole result.
+
 By default every proposal starts a new agent, whether the previous candidate
 was valid, invalid or never submitted. No conversation carries over, and a
 researcher learns from earlier work only through:

@@ -575,6 +575,7 @@ class Research(EvaluationLifecycle):
         session_id=_SESSION,
         measure_rejected=False,
         allow_duplicate=False,
+        on_saved=None,
     ) -> dict:
         """Save the workspace as a new candidate, or add repeats to a saved one.
 
@@ -587,6 +588,9 @@ class Research(EvaluationLifecycle):
         rejected it. It stays invalid and is never selected. A candidate that a
         validity function rejected, or whose review could not finish, is still
         not evaluated.
+
+        ``on_saved`` is called with a new candidate's ID once its files are saved,
+        before its review and evaluation.
         """
         self._require_owner()
         if type(total_repeats) is not int or not 1 <= total_repeats <= self.config.max_repeats:
@@ -602,7 +606,7 @@ class Research(EvaluationLifecycle):
             self._display.start_panel()
             try:
                 result = self._record(session_id, candidate, total_repeats, parent_id, proposal, measure_rejected,
-                                      allow_duplicate)
+                                      allow_duplicate, on_saved)
                 self._notify(_final_stage(result), measured=result["evidence"])
                 return result
             except BaseException:
@@ -612,10 +616,12 @@ class Research(EvaluationLifecycle):
                 self._recording = False
 
     def _record(self, session_id, candidate, repeats, parent_id, proposal, measure_rejected=False,
-                allow_duplicate=False):
+                allow_duplicate=False, on_saved=None):
         session = self._session(session_id)
         if candidate == "workspace":
             candidate = self._save_workspace(session, parent_id, proposal, allow_duplicate)
+            if on_saved is not None:
+                on_saved(candidate)
         elif parent_id is not None or proposal is not None:
             raise ValueError("Saved candidate requests omit parent_id and proposal")
         elif candidate not in session["candidates"]:

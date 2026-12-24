@@ -109,7 +109,8 @@ input file, write it first and add its path: `"input_path": "input.json"`, relat
 `python /opt/autoresearch/mcp_proxy.py --probe /tmp/probe.json`. The reply holds
 the result, and `/history/probes/<probe id>/` keeps it with any files the probe
 saved. A probe that is refused before it runs is not counted; one that runs and
-fails is.
+fails is. In a terminal harness, wait for each reply with the longest wait it allows,
+and put `timeout 60` before other commands that might hang.
 
 """
 
@@ -134,7 +135,9 @@ in a trial.""")
 _ONE_SUBMISSION = """\
 - A reply containing `candidate_id` means your candidate was recorded. Stop
   there, even if it is invalid, its evaluation failed, or its score is poor.
-  This attempt allows one submission."""
+  This attempt allows one submission.
+- The reply may say `evaluating`: your candidate is saved and the controller
+  finishes the evaluation without you. Stop there too, and do not wait for it."""
 _SEVERAL_SUBMISSIONS = """\
 - A reply containing `candidate_id` means your candidate was recorded, even if
   it is invalid, its evaluation failed, or its score is poor. In this session
@@ -143,6 +146,8 @@ _SEVERAL_SUBMISSIONS = """\
   now holds a fresh copy of that candidate, which is the best one so far and
   may not be the one you just submitted. `/history` has been updated. Read the
   new evidence, edit the files and submit again in the same way.
+- In a terminal harness, wait for each reply with the longest wait it allows, and
+  put `timeout 60` before other commands that might hang.
 - When `next` is null, stop: this session can record no more candidates."""
 
 
@@ -158,6 +163,10 @@ class SubmissionRecorder:
     researcher which. ``probes`` is an ``ari.Probes``: the session may run each
     of them up to its limit before each submission. ``refresh()`` runs after every recording, so ``/history``
     includes the new candidate before the researcher reads the reply.
+
+    ``waits`` says whether the session needs its results: it may submit again, or
+    it has probes. ``on_saved`` tells a client that its candidate is safely saved
+    while the review and evaluation go on; see ``tool_server.call_options``.
     """
 
     def __init__(self, research, parent_id, repeats, *, limit: int | None = 1, advance=None,
@@ -174,6 +183,10 @@ class SubmissionRecorder:
             raise ValueError("This invocation already submitted its one candidate; stop")
         if self.closed:
             raise ValueError(f"This session can record no more candidates ({self.closed}); stop")
+
+    @property
+    def waits(self) -> bool:
+        return self.limit != 1 or self.probes is not None
 
     @property
     def probe_tools(self) -> list[dict]:
@@ -202,7 +215,7 @@ class SubmissionRecorder:
             self.refresh()
         return {**result, "uses_left_before_submission": limit - self.probed[name]}
 
-    def dispatch_record_candidate(self, session_id, arguments):
+    def dispatch_record_candidate(self, session_id, arguments, on_saved=None):
         self._require_open()
         if not isinstance(arguments, dict) or arguments.get("candidate") != "workspace":
             raise ValueError("Submit a new workspace candidate; inspect saved history with native tools")
@@ -219,7 +232,8 @@ class SubmissionRecorder:
         self.attempts += 1
         try:
             result = self.research.dispatch_record_candidate(
-                session_id, {**arguments, "parent_id": self.parent_id, "total_repeats": self.repeats}
+                session_id, {**arguments, "parent_id": self.parent_id, "total_repeats": self.repeats},
+                **({"on_saved": on_saved} if on_saved is not None else {}),
             )
         except DuplicateCandidateError:
             self.attempts -= 1  # nothing was saved, so the researcher may edit and submit again
