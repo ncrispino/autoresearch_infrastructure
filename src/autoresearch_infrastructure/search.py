@@ -6,12 +6,14 @@ import hashlib
 import json
 import os
 import shutil
+from collections import Counter
 from pathlib import Path
 from string import Template
 from uuid import uuid4
 
 from .coding_agent import native_agent_cost
 from .persistence import sha256_file, write_json
+from .probes import ProbeError
 from .research import SEED, DuplicateCandidateError
 from .source_tree import snapshot, task_context_digest
 
@@ -69,6 +71,7 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
                           "submitted. |\n")
     return goal.rstrip() + "\n\n" + RESEARCHER_PROTOCOL.substitute(
         candidate_row=candidate_row, history_row=history_row, evidence_guide=evidence_guide,
+        probes=_probes(start.probes, candidate) if start is not None and start.probes else "",
         starting_version=starting, repeats=repeats, memory_rows=rows, parent_evidence=evidence,
         context_row="| `/context/` | Read-only task material. |\n" if context else "",
         readonly="`/context` and `/history` are" if context else "`/history` is",
@@ -76,6 +79,39 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
             candidate=candidate, limit="as many candidates as the run's budget allows" if submissions is None
             else f"up to {submissions} candidates"),
     )
+
+
+def _probes(probes, candidate: str) -> str:
+    """The prompt's section on the probes this task offers."""
+    def cell(text):
+        return " ".join((text or "").split()).replace("|", "\\|")
+
+    rows = "\n".join(f"| `{probe['name']}` | {cell(probe['description']) or '-'} | {cell(probe['input']) or 'none'} "
+                     f"| {probe['limit']} |" for probe in probes)
+    return _PROBES.format(rows=rows, candidate=candidate, name=probes[0]["name"])
+
+
+_PROBES = """\
+## Check your work before you submit
+
+A probe is a quick, low-fidelity check of the files now in `{candidate}/`. It is
+not a submission: it uses no candidate and does not affect which one is
+selected. Use probes to find out whether you are on the right track, and change your
+files until you expect the full evaluation to go well. The full evaluation may still differ.
+
+| Probe | What it does | Input file | Uses before each submission |
+| --- | --- | --- | --- |
+{rows}
+
+Run one with the `run_probe` tool and `{{"probe": "{name}"}}`. If the probe takes an
+input file, write it first and add its path: `"input_path": "input.json"`, relative to
+`/workspace`. In a terminal harness, write these arguments to a JSON file and run
+`python /opt/autoresearch/mcp_proxy.py --probe /tmp/probe.json`. The reply holds
+the result, and `/history/probes/<probe id>/` keeps it with any files the probe
+saved. A probe that is refused before it runs is not counted; one that runs and
+fails is.
+
+"""
 
 
 # How each memory layout is described: the row for one candidate, and how to find what happened in a trial.
@@ -119,22 +155,55 @@ class SubmissionRecorder:
     after each recording, ``advance()`` either returns the next parent, having
     put a fresh copy of it in the workspace, or raises ``StopIteration`` with
     the reason no further candidate fits. The reply's ``next`` tells the
-    researcher which. ``refresh()`` runs after every recording, so ``/history``
+    researcher which. ``probes`` is an ``ari.Probes``: the session may run each
+    of them up to its limit before each submission. ``refresh()`` runs after every recording, so ``/history``
     includes the new candidate before the researcher reads the reply.
     """
 
     def __init__(self, research, parent_id, repeats, *, limit: int | None = 1, advance=None,
-                 candidate: str = CANDIDATE, refresh=None):
+                 candidate: str = CANDIDATE, refresh=None, probes=None):
+        self.probes, self.probed = probes, Counter()
+        self.session = len(researcher_starts(research)) + 1 if probes is not None else None
         self.research, self.parent_id, self.repeats = research, parent_id, repeats
         self.limit, self.advance, self.candidate = limit, advance, candidate
         self.refresh = refresh
         self.attempts, self.closed, self.submissions = 0, None, []
 
-    def dispatch_record_candidate(self, session_id, arguments):
+    def _require_open(self):
         if self.limit == 1 and self.attempts:
             raise ValueError("This invocation already submitted its one candidate; stop")
         if self.closed:
             raise ValueError(f"This session can record no more candidates ({self.closed}); stop")
+
+    @property
+    def probe_tools(self) -> list[dict]:
+        """The probes to offer in this session's tool."""
+        return self.probes.describe() if self.probes is not None else []
+
+    def dispatch_run_probe(self, session_id, arguments):
+        """Run a probe on the current files. It is not a submission and never closes the session."""
+        if self.probes is None:
+            raise ValueError("Unknown tool")
+        self._require_open()
+        if not isinstance(arguments, dict) or not set(arguments) <= {"probe", "input"}:
+            raise ValueError("A probe takes its name and, for some probes, an input file")
+        name = arguments.get("probe")
+        limit = self.probes.probes[name].limit if isinstance(name, str) and name in self.probes.probes else None
+        if limit is not None and self.probed[name] >= limit:
+            raise ValueError(f"All {limit} uses of the {name} probe before this submission are used. "
+                             "Submit your candidate with record_candidate")
+        try:
+            result = self.probes.run(name, input=arguments.get("input"), session=self.session)
+        except ProbeError as error:
+            self.probed[name] += 1
+            raise ProbeError(f"{error}. Uses left before you submit: {limit - self.probed[name]}") from error
+        self.probed[name] += 1
+        if self.refresh is not None:
+            self.refresh()
+        return {**result, "uses_left_before_submission": limit - self.probed[name]}
+
+    def dispatch_record_candidate(self, session_id, arguments):
+        self._require_open()
         if not isinstance(arguments, dict) or arguments.get("candidate") != "workspace":
             raise ValueError("Submit a new workspace candidate; inspect saved history with native tools")
         if arguments.get("parent_id") not in (None, self.parent_id):
@@ -157,6 +226,9 @@ class SubmissionRecorder:
             raise
         entry = {"candidate_id": result.get("candidate_id"), "parent_id": self.parent_id, "next_parent_id": None}
         self.submissions.append(entry)
+        if self.probes is not None:
+            self.probed.clear()
+            self.probes.submitted(self.session, entry["candidate_id"])
         if self.refresh is not None:
             self.refresh()
         if self.limit == 1:
@@ -199,7 +271,7 @@ def reset_candidate(research, parent_id: str) -> None:
 def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledger, context: Path,
             history: Path | None = None, record: dict | None = None, retain: bool | None = None,
             submissions: int | None = 1, advance=None, candidate: str = CANDIDATE,
-            refresh=None) -> dict:
+            refresh=None, probes=None) -> dict:
     """Start one researcher on a copy of ``parent_id`` and report what it did.
 
     The start is charged to ``ledger`` before the agent runs and is never
@@ -215,6 +287,7 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
     by default, a larger number, or ``None`` for no limit of its own. Beyond
     one, ``advance()`` is called after each recording; see ``SubmissionRecorder``.
     ``candidate`` is the container path the researcher edits, named in replies.
+    ``probes`` is an ``ari.Probes`` whose probes the session may run.
     ``retain`` makes what survives a start explicit. ``None`` leaves files
     outside the candidate as they are. ``True`` clears the workspace, restores
     the files the previous start exported, and after this start exports the
@@ -234,7 +307,7 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
             memory.prepare(research, memory.Memory(), number=len(researcher_starts(research)) + 1,
                            parent_id=parent_id, repeats=repeats, preloaded=None, view=own_view)
     recorder = SubmissionRecorder(research, parent_id, repeats, limit=submissions, advance=advance,
-                                  candidate=candidate, refresh=refresh)
+                                  candidate=candidate, refresh=refresh, probes=probes)
     status, error, settled = "failed", None, False
     described = {
         **(record or {}),

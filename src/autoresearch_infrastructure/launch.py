@@ -24,6 +24,7 @@ from .inputs import ResearcherInputs, present
 from .instructions import task_facts
 from .ledger import StartLedger, capacity
 from .persistence import digest, remove_tree, sha256_file, write_json
+from .probes import Probes, limited
 from .research import BASELINE, SEED, DuplicateCandidateError, Research
 from .search import RESEARCHER_PROTOCOL, candidate_path, propose, researcher_starts, reset_candidate
 from .source_tree import python_tree_hash, snapshot, task_context_digest
@@ -43,6 +44,7 @@ class OpenRun:
     review_environment: harbor_environment.HarborEnvironment | None = None
     replay: list[dict] | None = None  # a finished run's candidates to review and evaluate again
     replay_source: Path | None = None
+    probes: Probes | None = None
 
     @property
     def context(self) -> Path:
@@ -73,6 +75,8 @@ class OpenRun:
             summary["environments"] = environments
         if research.template is not None:
             summary["template"] = research.template
+        if self.probes is not None:
+            summary["probes"] = self.probes.summary()
         if self.replay is not None:
             summary["reevaluates"] = {
                 "source": str(self.replay_source),
@@ -221,6 +225,7 @@ class _Opening:
         if not isinstance(task, Task):
             raise ValueError(f"{self.task_file} task(run) must return an ari.Task")
         task = task.resolved(self.task_file.parent)
+        probes = limited(task.probes, settings.probes)
         environments = {
             "environment": harbor_environment.load(task.environment.harbor) if task.environment.harbor else None,
             "review-environment": (harbor_environment.load(task.review_environment)
@@ -282,6 +287,7 @@ class _Opening:
                 "environment_names": list(inputs.named_environment),
                 "instruction_split": task.instruction_split,
                 "researcher_timeout": task.researcher_timeout,
+                **({"probes": {name: probe.identity() for name, probe in probes.items()}} if probes else {}),
             },
             "review_environment": environment_identity("review-environment"),
             # What the evaluator says it is, when it says so plainly, such as a Harbor grader's
@@ -322,7 +328,8 @@ class _Opening:
             baseline=settings.baseline,
         )
         return OpenRun(task, settings, research, output, self.image, ledger, inputs,
-                       prepared["environment"], prepared["review-environment"], replay, self.replayed)
+                       prepared["environment"], prepared["review-environment"], replay, self.replayed,
+                       Probes(research, probes) if probes else None)
 
 
 def _transform(inputs: ResearcherInputs, transforms) -> ResearcherInputs:
@@ -639,7 +646,8 @@ def run_researchers(run: OpenRun) -> dict:
 
             start, history, manifest = view(parent)
             start = replace(start, context=any(run.context.iterdir()),
-                            candidate_at=run.task.environment.candidate_at, baseline=settings.baseline)
+                            candidate_at=run.task.environment.candidate_at, baseline=settings.baseline,
+                            probes=tuple(run.probes.describe()) if run.probes else ())
             try:
                 prompt = present_start(inputs, start)
                 if not isinstance(prompt, str) or not prompt.strip():
@@ -649,7 +657,7 @@ def run_researchers(run: OpenRun) -> dict:
                     context=run.context, history=history or research.root / "history",
                     refresh=lambda: view(parent),  # rebuilds the view in place
                     retain=inputs.environment.workspace == "keep",
-                    submissions=start.submissions, advance=advance, candidate=candidate_path(start),
+                    probes=run.probes, submissions=start.submissions, advance=advance, candidate=candidate_path(start),
                     record={**manifest, "presenter": _identity(run.task.presenter) or "default",
                             "environment": run.environment.prepared() if run.environment else None},
                 )})

@@ -1,5 +1,6 @@
 """Runs in a remote sandbox. A fixture environment stands in for the provider; Harbor's jobs are real."""
 
+import base64
 import json
 import os
 import shutil
@@ -124,11 +125,11 @@ class Recorder:
         return {"candidate_id": f"candidate-{len(self.seen):04d}", "status": "valid"}
 
 
-def session(tmp_path, script, where, **options):
+def session(tmp_path, script, where, recorder_type=Recorder, **options):
     workspace, history = tmp_path / "workspace", tmp_path / "history"
     materialize(workspace, {"candidate/a.txt": "baseline\n"})
     materialize(history, {"index.txt": "empty\n"})
-    recorder = Recorder(workspace / "candidate", history)
+    recorder = recorder_type(workspace / "candidate", history)
     trial = run_filesystem_agent(
         agent=scripted(script), image=IMAGE, instruction="Improve it", readonly={history: "/history"},
         workspace=workspace, evidence=tmp_path / "evidence", jobs_root=tmp_path / "jobs", recorder=recorder,
@@ -156,6 +157,35 @@ def test_a_session_submits_twice_and_sees_the_next_parent_and_history(tmp_path, 
     assert (tmp_path / "history/index.txt").read_text() == "recorded 2\n"  # a read-only input never comes back
     assert (tmp_path / "evidence/trajectory.json").is_file()
     assert json.loads((tmp_path / "evidence/sandbox.json").read_text())["connection_errors"] == []
+
+
+def test_a_probe_sees_the_current_files_and_leaves_the_session_open(tmp_path):
+    seen = []
+
+    class Probing(Recorder):
+        probe_tools = [{"name": "quick", "description": "Look.", "limit": 2, "input": "a note"}]
+
+        def dispatch_run_probe(self, session, arguments):
+            text = (self.candidate / "a.txt").read_text()
+            seen.append((text, base64.b64decode(arguments["input"]["base64"]).decode()))
+            if text == "broken\n":
+                raise ValueError("refused")
+            (self.history / "probe.txt").write_text(f"probe {len(seen)}\n")
+            return {"probe_id": f"probe-{len(seen):04d}"}
+
+    script = r"""
+echo why > candidate/note.txt; echo draft > candidate/a.txt
+probe '{"probe": "quick", "input_path": "candidate/note.txt"}' > probed.json; grep probe-0001 probed.json
+cat /history/probe.txt candidate/a.txt > after.txt
+echo broken > candidate/a.txt
+probe '{"probe": "quick", "input_path": "candidate/note.txt"}' > refused.json || true; grep refused refused.json
+echo final > candidate/a.txt; submit > one.json; grep candidate-0001 one.json
+"""
+    trial, recorder, workspace = session(tmp_path, script, remote(), recorder_type=Probing)
+    assert trial.exception_info is None, trial.exception_info
+    assert seen == [("draft\n", "why\n"), ("broken\n", "why\n")]
+    assert recorder.seen == [("final\n", "h")]
+    assert (workspace / "after.txt").read_text() == "probe 1\ndraft\n"  # history arrives, the files stay as they were
 
 
 def test_a_lost_reply_is_sent_again_without_recording_twice(tmp_path, monkeypatch):

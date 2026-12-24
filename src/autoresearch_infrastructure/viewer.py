@@ -363,6 +363,23 @@ def _researcher_sessions(session_root: Path, trajectories: list[dict], warnings:
     return sessions
 
 
+def _probes(session_root: Path, warnings: list[str]) -> list[dict]:
+    """Every probe researchers ran, oldest first. They are not evaluations."""
+    path = session_root / "probes.json"
+    if not path.exists():
+        return []
+    try:
+        saved = _read_json(path).get("probes")
+        if not isinstance(saved, list):
+            raise ValueError(f"Probe records are malformed: {path}")
+    except ValueError as exc:
+        warnings.append(str(exc))
+        return []
+    return [{key: record.get(key) for key in (
+        "id", "probe", "session", "submitted_as", "status", "result", "error", "started_at", "finished_at")}
+        for record in saved if isinstance(record, dict)]
+
+
 def _solver_wrapper(output: Path, result_path: str, warnings: list[str]) -> tuple[Path, dict] | None:
     try:
         result = _safe_child(output, result_path)
@@ -1235,6 +1252,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                 "researcher_trajectory": researcher,
                 "researcher_trajectories": researchers,
                 "researcher_sessions": _researcher_sessions(session_root, researchers, warnings),
+                "probes": _probes(session_root, warnings),
                 "baseline": baseline,
                 "candidates": candidates,
             }

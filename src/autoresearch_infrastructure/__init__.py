@@ -14,6 +14,7 @@ from .continuations import (
 )
 from .inputs import Environment, Memory, ResearcherInputs, Start, present
 from .instructions import Instructions
+from .probes import Probe, ProbeContext, Probes
 from .research import EvaluationArtifact, Research
 from .review import LLMValidity
 from .sandbox import Sandbox
@@ -38,6 +39,9 @@ __all__ = [
     "LLMValidity",
     "Metric",
     "Objective",
+    "Probe",
+    "ProbeContext",
+    "Probes",
     "Research",
     "ResearcherInputs",
     "Run",

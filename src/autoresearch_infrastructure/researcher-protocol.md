@@ -13,7 +13,7 @@ $evidence_guide A score alone does not explain its cause.
 $readonly mounted read-only. The evaluator, the validity
 rules and the budget run outside your container.
 
-## Submit one candidate
+$probes## Submit one candidate
 
 Submit with `record_candidate`. If your harness exposes it as a tool, call it
 directly. In a terminal harness, write the arguments to a JSON file and send

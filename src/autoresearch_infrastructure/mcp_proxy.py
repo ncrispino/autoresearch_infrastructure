@@ -1,14 +1,18 @@
-"""The researcher's client for ``record_candidate``, copied into its container.
+"""The researcher's client for ``record_candidate`` and ``run_probe``, copied into its container.
 
 Run with no arguments it is an MCP stdio server that forwards the tool to the
 controller's socket, or, in a remote sandbox that no socket reaches, to a request
 file that the controller collects. Run with ``--call FILE`` it sends the arguments in FILE once
-and prints the reply. It uses the standard library only.
+and prints the reply; ``--probe FILE`` does the same for a probe. It uses the standard library only.
+
+A probe's input file is read here, inside the container, and its contents are sent. The controller
+never opens a path that the researcher chose.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import socket
@@ -39,14 +43,68 @@ def _tool():
     }
 
 
-def _call_controller(arguments: dict) -> dict:
+# The probes this task offers, which the controller puts beside this file. Without it there is no run_probe tool.
+_PROBES = Path(__file__).with_name("probes.json")
+_WORKSPACE = "/workspace"
+_MAX_INPUT_BYTES = 1_000_000
+
+
+def _tools() -> list[dict]:
+    tools = [_tool()]
+    if _PROBES.is_file():
+        probes = json.loads(_PROBES.read_text(encoding="utf-8"))
+        described = "\n".join(
+            f"- {probe['name']}: {probe['description']} (up to {probe['limit']} before each submission"
+            + (f"; input file: {probe['input']})" if probe["input"] else "; takes no input file)") for probe in probes)
+        tools.append({
+            "name": "run_probe",
+            "description": "Run a quick, low-fidelity check of your current files. It is not a submission.\n"
+                           + described,
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "probe": {"type": "string", "enum": [probe["name"] for probe in probes]},
+                    "input_path": {"type": "string",
+                                   "description": "For a probe that takes an input file: its path, "
+                                                  "relative to /workspace"},
+                },
+                "required": ["probe"],
+                "additionalProperties": False,
+            },
+        })
+    return tools
+
+
+def _probe_arguments(arguments: dict) -> dict:
+    """Replace ``input_path`` with the file's contents."""
+    arguments = dict(arguments)
+    named = arguments.pop("input_path", None)
+    if named is None:
+        return arguments
+    path = Path(os.environ.get("AUTORESEARCH_WORKSPACE", _WORKSPACE)) / str(named)
+    if not path.is_file():
+        raise ValueError(f"No input file at {path}")
+    with path.open("rb") as stream:
+        data = stream.read(_MAX_INPUT_BYTES + 1)
+    if len(data) > _MAX_INPUT_BYTES:
+        raise ValueError(f"A probe's input file may hold at most {_MAX_INPUT_BYTES} bytes")
+    return {**arguments, "input": {"path": str(named), "base64": base64.b64encode(data).decode()}}
+
+
+def _call(name: str, arguments: dict) -> dict:
+    if name == "run_probe":
+        return _call_controller(_probe_arguments(arguments), name)
+    return _feedback(_call_controller(arguments))
+
+
+def _call_controller(arguments: dict, name: str = "record_candidate") -> dict:
     requests = os.environ.get("AUTORESEARCH_REQUESTS")
     if requests:
-        return _call_by_file(Path(requests), arguments)
+        return _call_by_file(Path(requests), arguments, name)
     target = os.environ.get("AUTORESEARCH_SOCKET")
     if not target:
         raise RuntimeError("AUTORESEARCH_SOCKET is not configured")
-    request = json.dumps({"name": "record_candidate", "arguments": arguments}).encode() + b"\n"
+    request = json.dumps({"name": name, "arguments": arguments}).encode() + b"\n"
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
         connection.connect(target)
         connection.sendall(request)
@@ -60,11 +118,11 @@ def _call_controller(arguments: dict) -> dict:
     return value
 
 
-def _call_by_file(directory: Path, arguments: dict) -> dict:
+def _call_by_file(directory: Path, arguments: dict, tool: str) -> dict:
     """Leave the request in a file and wait for the controller's reply beside it, for as long as it takes."""
     name = uuid.uuid4().hex
     partial, reply = directory / f"{name}.writing", directory / f"{name}.reply"
-    partial.write_text(json.dumps({"name": "record_candidate", "arguments": arguments}), encoding="utf-8")
+    partial.write_text(json.dumps({"name": tool, "arguments": arguments}), encoding="utf-8")
     partial.rename(directory / f"{name}.request")  # it appears whole or not at all
     while not reply.is_file():
         time.sleep(0.2)
@@ -110,12 +168,13 @@ def _response(request: dict) -> dict | None:
             "serverInfo": {"name": "autoresearch_infrastructure", "version": "1"},
         }
     elif method == "tools/list":
-        result = {"tools": [_tool()]}
+        result = {"tools": _tools()}
     elif method == "tools/call":
         params = request.get("params", {})
-        if params.get("name") != "record_candidate" or not isinstance(params.get("arguments"), dict):
+        if params.get("name") not in ("record_candidate", "run_probe") or not isinstance(
+                params.get("arguments"), dict):
             raise ValueError("Unknown tool or invalid arguments")
-        value = _feedback(_call_controller(params["arguments"]))
+        value = _call(params["name"], params["arguments"])
         rejected = "error" in value and not value.get("candidate_id")
         result = {"content": [{"type": "text", "text": json.dumps(value)}], "isError": rejected}
     elif method == "ping":
@@ -129,13 +188,16 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--call", type=Path, metavar="JSON_FILE",
                         help="Send a record_candidate arguments object, then print the result and exit")
+    parser.add_argument("--probe", type=Path, metavar="JSON_FILE",
+                        help="Send a run_probe arguments object, then print the result and exit")
     args = parser.parse_args(argv)
-    if args.call is not None:
+    if args.call is not None or args.probe is not None:
+        name, file = ("record_candidate", args.call) if args.call is not None else ("run_probe", args.probe)
         try:
-            arguments = json.loads(args.call.read_text(encoding="utf-8"))
+            arguments = json.loads(file.read_text(encoding="utf-8"))
             if not isinstance(arguments, dict):
                 raise ValueError("The arguments file must contain a JSON object")
-            value = _feedback(_call_controller(arguments))
+            value = _call(name, arguments)
         except Exception as exc:
             value = {"error": str(exc)}
         print(json.dumps(value, ensure_ascii=False))

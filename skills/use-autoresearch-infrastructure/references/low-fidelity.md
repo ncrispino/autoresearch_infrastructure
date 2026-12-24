@@ -80,3 +80,24 @@ both settings files, so state both to the user before the first paid start. To
 count both panels in one ledger, build the two `Research` objects in Python with
 a shared `StartLedger`, as
 [`pilot.py`](../../../src/autoresearch_infrastructure/pilot.py) does.
+
+## Probe before submitting
+
+Two panels compare finished candidates. A probe is smaller: the researcher runs it
+on unfinished work, sees the result, changes its files and only then submits.
+
+```python
+ari.Task(..., probes={"quick": ari.Probe(quick, "Score two easy cases.", limit=5)})
+```
+
+- Give each kind of check its own name and `limit`, which counts uses before each
+  submission. `[probes]` in `run.toml` changes the limits.
+- Give a probe that reads an input file a `check` that raises an error for a bad one.
+  A refused input uses nothing.
+- Probe with cases you do not score. A probe that matches the real evaluation lets the
+  researcher tune against the grader.
+- Do not compare models, harnesses or runs by their number of evaluations when probes
+  are on. Probes test ideas that are not counted there. Report the probes used as well.
+
+The [reference](../../../reference.md#probes)
+has every field.

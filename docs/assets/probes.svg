@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 652" width="1000" height="652" font-family="Inter, Liberation Sans, Arial, Helvetica, sans-serif"><rect width="1000" height="652" fill="#fff"/><rect x="8" y="8" width="984" height="246" rx="14" fill="#f3f5f9" stroke="none" stroke-width="0"/>
+<text x="24.0" y="34.0" font-size="16" fill="#1b2333" text-anchor="start" font-weight="600" xml:space="preserve">You define the probes</text>
+<rect x="20" y="46" width="640" height="196" rx="9" fill="#fff" stroke="#dbe1ea" stroke-width="1.2"/>
+<text x="34.0" y="68.0" font-size="13" fill="#5d6679" text-anchor="start" font-weight="600" xml:space="preserve">task.py</text>
+<text x="34.0" y="96.0" font-size="14" fill="#1b2333" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">ari.Task(..., probes={</text>
+<text x="34.0" y="121.0" font-size="14" fill="#3a62d0" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">  &quot;quick&quot;: ari.Probe(quick, &quot;Score 2 easy texts.&quot;, limit=5),</text>
+<text x="34.0" y="146.0" font-size="14" fill="#7049d0" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">  &quot;try_text&quot;: ari.Probe(try_text, &quot;Run on your own text.&quot;,</text>
+<text x="34.0" y="171.0" font-size="14" fill="#7049d0" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">                        input=&#x27;{&quot;text&quot;: ...}&#x27;,</text>
+<text x="34.0" y="196.0" font-size="14" fill="#7049d0" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">                        check=check_text, limit=20),</text>
+<text x="34.0" y="221.0" font-size="14" fill="#1b2333" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">})</text>
+<rect x="672" y="46" width="308" height="196" rx="9" fill="#fff" stroke="#dbe1ea" stroke-width="1.2"/>
+<text x="686.0" y="68.0" font-size="13" fill="#5d6679" text-anchor="start" font-weight="600" xml:space="preserve">run.toml, to change limits</text>
+<text x="686.0" y="96.0" font-size="14" fill="#1b2333" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">[probes]</text>
+<text x="686.0" y="121.0" font-size="14" fill="#1b2333" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">quick = 5</text>
+<text x="686.0" y="146.0" font-size="14" fill="#1b2333" text-anchor="start" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">try_text = 20   # 0 turns it off</text>
+<text x="686.0" y="186.0" font-size="14" fill="#5d6679" text-anchor="start" xml:space="preserve">Optional. Default limit: 10.</text>
+<text x="686.0" y="208.0" font-size="14" fill="#5d6679" text-anchor="start" xml:space="preserve">Limits start again after</text>
+<text x="686.0" y="228.0" font-size="14" fill="#5d6679" text-anchor="start" xml:space="preserve">each submission.</text>
+<rect x="8" y="266" width="984" height="378" rx="14" fill="#f3f5f9" stroke="none" stroke-width="0"/>
+<text x="24.0" y="292.0" font-size="16" fill="#1b2333" text-anchor="start" font-weight="600" xml:space="preserve">The researcher checks its draft, then submits once</text>
+<rect x="20" y="306" width="184" height="188" rx="9" fill="#fff" stroke="#dbe1ea" stroke-width="1.2"/>
+<g transform="translate(48 338) scale(0.8)" fill="#fff" stroke="#5d6679" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M-13 -18 H5 L13 -10 V18 H-13Z M5 -18 V-10 H13 M-6 -2 H6 M-6 6 H6"/></g>
+<text x="68.0" y="334.0" font-size="13" fill="#5d6679" text-anchor="start" xml:space="preserve">draft finds</text>
+<text x="68.0" y="352.0" font-size="13.5" fill="#1b2333" text-anchor="start" font-weight="600" xml:space="preserve">2026-01-31</text>
+<path d="M112.0 364 L112.0 384" fill="none" stroke="#3a62d0" stroke-width="2"/>
+<path d="M112.0 384 L115.7 375.8 L108.3 375.8Z" fill="#3a62d0"/>
+<rect x="34" y="388" width="156" height="30" rx="7" fill="#edf2fe" stroke="none" stroke-width="0"/>
+<text x="112.0" y="408.0" font-size="14" fill="#3a62d0" text-anchor="middle" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">quick</text>
+<path d="M112.0 422 L112.0 442" fill="none" stroke="#3a62d0" stroke-width="2"/>
+<path d="M112.0 442 L115.7 433.8 L108.3 433.8Z" fill="#3a62d0"/>
+<text x="112.0" y="464.0" font-size="16" fill="#1b2333" text-anchor="middle" font-weight="600" xml:space="preserve">found 0.5</text>
+<text x="112.0" y="484.0" font-size="13" fill="#5d6679" text-anchor="middle" xml:space="preserve">2 easy texts</text>
+<rect x="214" y="306" width="184" height="188" rx="9" fill="#fff" stroke="#dbe1ea" stroke-width="1.2"/>
+<g transform="translate(242 338) scale(0.8)" fill="#fff" stroke="#5d6679" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M-13 -18 H5 L13 -10 V18 H-13Z M5 -18 V-10 H13 M-6 -2 H6 M-6 6 H6"/></g>
+<text x="262.0" y="334.0" font-size="13" fill="#5d6679" text-anchor="start" xml:space="preserve">draft finds</text>
+<text x="262.0" y="352.0" font-size="13.5" fill="#1b2333" text-anchor="start" font-weight="600" xml:space="preserve">2026-01-31</text>
+<path d="M306.0 364 L306.0 384" fill="none" stroke="#7049d0" stroke-width="2"/>
+<path d="M306.0 384 L309.7 375.8 L302.3 375.8Z" fill="#7049d0"/>
+<rect x="228" y="388" width="156" height="30" rx="7" fill="#f5f1fe" stroke="none" stroke-width="0"/>
+<text x="306.0" y="408.0" font-size="14" fill="#7049d0" text-anchor="middle" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">try_text</text>
+<path d="M306.0 422 L306.0 442" fill="none" stroke="#d03a5c" stroke-width="2"/>
+<path d="M306.0 442 L309.7 433.8 L302.3 433.8Z" fill="#d03a5c"/>
+<text x="306.0" y="464.0" font-size="16" fill="#d03a5c" text-anchor="middle" font-weight="600" xml:space="preserve">bad input</text>
+<text x="306.0" y="484.0" font-size="13" fill="#d03a5c" text-anchor="middle" xml:space="preserve">refused, costs nothing</text>
+<rect x="408" y="306" width="184" height="188" rx="9" fill="#fff" stroke="#dbe1ea" stroke-width="1.2"/>
+<g transform="translate(436 338) scale(0.8)" fill="#fff" stroke="#5d6679" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M-13 -18 H5 L13 -10 V18 H-13Z M5 -18 V-10 H13 M-6 -2 H6 M-6 6 H6"/></g>
+<text x="456.0" y="334.0" font-size="13" fill="#5d6679" text-anchor="start" xml:space="preserve">draft finds</text>
+<text x="456.0" y="352.0" font-size="13.5" fill="#1b2333" text-anchor="start" font-weight="600" xml:space="preserve">+ 3/14/2026</text>
+<path d="M500.0 364 L500.0 384" fill="none" stroke="#7049d0" stroke-width="2"/>
+<path d="M500.0 384 L503.7 375.8 L496.3 375.8Z" fill="#7049d0"/>
+<rect x="422" y="388" width="156" height="30" rx="7" fill="#f5f1fe" stroke="none" stroke-width="0"/>
+<text x="500.0" y="408.0" font-size="14" fill="#7049d0" text-anchor="middle" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">try_text</text>
+<path d="M500.0 422 L500.0 442" fill="none" stroke="#7049d0" stroke-width="2"/>
+<path d="M500.0 442 L503.7 433.8 L496.3 433.8Z" fill="#7049d0"/>
+<text x="500.0" y="464.0" font-size="16" fill="#1b2333" text-anchor="middle" font-weight="600" xml:space="preserve">7/4/2026</text>
+<text x="500.0" y="484.0" font-size="13" fill="#5d6679" text-anchor="middle" xml:space="preserve">its own text</text>
+<rect x="602" y="306" width="184" height="188" rx="9" fill="#fff" stroke="#dbe1ea" stroke-width="1.2"/>
+<g transform="translate(630 338) scale(0.8)" fill="#fff" stroke="#5d6679" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M-13 -18 H5 L13 -10 V18 H-13Z M5 -18 V-10 H13 M-6 -2 H6 M-6 6 H6"/></g>
+<text x="650.0" y="334.0" font-size="13" fill="#5d6679" text-anchor="start" xml:space="preserve">draft finds</text>
+<text x="650.0" y="352.0" font-size="13.5" fill="#1b2333" text-anchor="start" font-weight="600" xml:space="preserve">+ 3/14/2026</text>
+<path d="M694.0 364 L694.0 384" fill="none" stroke="#3a62d0" stroke-width="2"/>
+<path d="M694.0 384 L697.7 375.8 L690.3 375.8Z" fill="#3a62d0"/>
+<rect x="616" y="388" width="156" height="30" rx="7" fill="#edf2fe" stroke="none" stroke-width="0"/>
+<text x="694.0" y="408.0" font-size="14" fill="#3a62d0" text-anchor="middle" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">quick</text>
+<path d="M694.0 422 L694.0 442" fill="none" stroke="#3a62d0" stroke-width="2"/>
+<path d="M694.0 442 L697.7 433.8 L690.3 433.8Z" fill="#3a62d0"/>
+<text x="694.0" y="464.0" font-size="16" fill="#1b2333" text-anchor="middle" font-weight="600" xml:space="preserve">found 1.0</text>
+<text x="694.0" y="484.0" font-size="13" fill="#5d6679" text-anchor="middle" xml:space="preserve">2 easy texts</text>
+<rect x="796" y="306" width="184" height="188" rx="9" fill="#fff" stroke="#0c8070" stroke-width="2"/>
+<g transform="translate(824 338) scale(0.8)" fill="#fff" stroke="#5d6679" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="M-13 -18 H5 L13 -10 V18 H-13Z M5 -18 V-10 H13 M-6 -2 H6 M-6 6 H6"/></g>
+<text x="844.0" y="334.0" font-size="13" fill="#5d6679" text-anchor="start" xml:space="preserve">candidate finds</text>
+<text x="844.0" y="352.0" font-size="13.5" fill="#1b2333" text-anchor="start" font-weight="600" xml:space="preserve">+ 3/14/2026</text>
+<path d="M888.0 364 L888.0 384" fill="none" stroke="#0c8070" stroke-width="2"/>
+<path d="M888.0 384 L891.7 375.8 L884.3 375.8Z" fill="#0c8070"/>
+<rect x="810" y="388" width="156" height="30" rx="7" fill="#e4f5f1" stroke="none" stroke-width="0"/>
+<text x="888.0" y="408.0" font-size="14" fill="#0c8070" text-anchor="middle" font-family="JetBrains Mono, Liberation Mono, monospace" xml:space="preserve">record_candidate</text>
+<path d="M888.0 422 L888.0 442" fill="none" stroke="#0c8070" stroke-width="2"/>
+<path d="M888.0 442 L891.7 433.8 L884.3 433.8Z" fill="#0c8070"/>
+<text x="888.0" y="464.0" font-size="16" fill="#1b2333" text-anchor="middle" font-weight="600" xml:space="preserve">found 0.8</text>
+<text x="888.0" y="484.0" font-size="13" fill="#5d6679" text-anchor="middle" xml:space="preserve">5 scored texts</text>
+<rect x="20" y="506" width="960" height="126" rx="9" fill="#fff" stroke="#dbe1ea" stroke-width="1.2"/>
+<text x="112.0" y="539.0" font-size="13.5" fill="#3a62d0" text-anchor="middle" font-weight="600" xml:space="preserve">quick 1 of 5</text>
+<text x="306.0" y="539.0" font-size="13.5" fill="#3a62d0" text-anchor="middle" xml:space="preserve">quick 1 of 5</text>
+<text x="500.0" y="539.0" font-size="13.5" fill="#3a62d0" text-anchor="middle" xml:space="preserve">quick 1 of 5</text>
+<text x="694.0" y="539.0" font-size="13.5" fill="#3a62d0" text-anchor="middle" font-weight="600" xml:space="preserve">quick 2 of 5</text>
+<text x="888.0" y="539.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">starts again at 0</text>
+<text x="112.0" y="567.0" font-size="13.5" fill="#7049d0" text-anchor="middle" xml:space="preserve">try_text 0 of 20</text>
+<text x="306.0" y="567.0" font-size="13.5" fill="#7049d0" text-anchor="middle" xml:space="preserve">try_text 0 of 20</text>
+<text x="500.0" y="567.0" font-size="13.5" fill="#7049d0" text-anchor="middle" font-weight="600" xml:space="preserve">try_text 1 of 20</text>
+<text x="694.0" y="567.0" font-size="13.5" fill="#7049d0" text-anchor="middle" xml:space="preserve">try_text 1 of 20</text>
+<text x="888.0" y="567.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">starts again at 0</text>
+<path d="M34 582 L966 582" fill="none" stroke="#dbe1ea" stroke-width="1.2"/>
+<text x="112.0" y="602.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">evaluations +0</text>
+<text x="112.0" y="621.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">never selected</text>
+<text x="306.0" y="602.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">evaluations +0</text>
+<text x="306.0" y="621.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">never selected</text>
+<text x="500.0" y="602.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">evaluations +0</text>
+<text x="500.0" y="621.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">never selected</text>
+<text x="694.0" y="602.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">evaluations +0</text>
+<text x="694.0" y="621.0" font-size="13.5" fill="#5d6679" text-anchor="middle" xml:space="preserve">never selected</text>
+<text x="888.0" y="602.0" font-size="13.5" fill="#0c8070" text-anchor="middle" font-weight="600" xml:space="preserve">evaluations +1</text>
+<text x="888.0" y="621.0" font-size="13.5" fill="#0c8070" text-anchor="middle" font-weight="600" xml:space="preserve">can be selected</text></svg>

@@ -195,6 +195,11 @@ def _print(summary: dict) -> None:
         limits = summary["start_limits"]
         print("Agent starts:", ", ".join(f"{kind} {_used(used, limits[kind])}" for kind, used in summary["starts"].items()))
     print("Review:", summary["review"])
+    if "probes" in summary:
+        probes = summary["probes"]
+        print("Probes:", ", ".join(f"{name} {used} used (up to {probes['limits_per_submission'][name]} before each "
+                                   "submission)" for name, used in probes["used"].items()))
+        print("Note:", probes["note"])
     if "template" in summary:
         print("Starting files: an unscored template (baseline = false)")
     if "extends" in summary:

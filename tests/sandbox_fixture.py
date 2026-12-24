@@ -97,7 +97,8 @@ class RemoteEnvironment(BaseEnvironment):
 
 
 class ScriptedAgent(BaseAgent):
-    """Runs the shell script in its ``script`` option. ``submit`` in it calls the record_candidate tool."""
+    """Runs the shell script in its ``script`` option. ``submit`` in it calls the record_candidate tool,
+    and ``probe JSON`` the run_probe tool."""
 
     capabilities = AgentCapabilities(mcp_servers=True, atif=True, skills=True)
 
@@ -123,7 +124,10 @@ class ScriptedAgent(BaseAgent):
             arguments = json.dumps({"candidate": "workspace",
                                     "proposal": {"hypothesis": "h", "mechanism": "m"}})
             submit = (f"submit() {{ echo '{arguments}' > /workspace/arguments.json; env {server.args[0]} "
-                      f"{sys.executable} {server.args[2]} --call /workspace/arguments.json; }}\n")
+                      f"{sys.executable} {server.args[2]} --call /workspace/arguments.json; }}\n"
+                      f"probe() {{ echo \"$1\" > /workspace/probe.json; env {server.args[0]} "
+                      "AUTORESEARCH_WORKSPACE=/workspace "
+                      f"{sys.executable} {server.args[2]} --probe /workspace/probe.json; }}\n")
         result = await environment.exec("set -e\n" + submit + self.script, cwd="/workspace")
         (self.logs_dir / "trajectory.json").write_text(json.dumps({
             "schema_version": "ATIF-v1.8", "session_id": "scripted",
