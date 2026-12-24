@@ -16,7 +16,7 @@ import json
 import shutil
 from pathlib import Path
 
-from . import history_view
+from . import history_view, probes
 from .inputs import Memory, Start
 from .persistence import remove_tree, sha256_file, write_json
 from .research import SEED
@@ -76,6 +76,10 @@ def prepare(research, memory: Memory, *, number: int, parent_id: str, repeats: i
             raise ValueError("Memory summarize must return text")
         (view / "summary.md").write_text(summary, encoding="utf-8")
         manifest["summary_sha256"] = sha256_file(view / "summary.md")
+    # Later researchers see earlier probes only when they see every earlier candidate; a session sees its own.
+    probed = probes.write_view(research, view / "probes", session=None if memory.history == "all" else number)
+    if probed:
+        manifest["probes"] = probed
     if preloaded is not None:
         history_view.copy_tree(preloaded, view / "preloaded")
     for position, entry in enumerate(carried, 1):

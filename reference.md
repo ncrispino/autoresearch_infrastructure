@@ -85,7 +85,7 @@ with the Harbor task's grader as the evaluator.
 
 ## Run settings
 
-Run settings are one TOML file, `run.toml`, with six tables, and two switches
+Run settings are one TOML file, `run.toml`, with seven tables, and two switches
 above them, `reviewer = false` and `baseline = false`:
 
 | Table | Contents |
@@ -94,6 +94,7 @@ above them, `reviewer = false` and `baseline = false`:
 | `[researcher]` | The Harbor agent that proposes candidates, as a Harbor `AgentConfig` table with a `model_name`. Leave it out to propose candidates yourself with `ari record`. |
 | `[reviewer]` | The Harbor agent that judges each candidate against the task's instructions. Leave it out to use the researcher's agent. |
 | `[review]` | How review goes, when review is on. The keys are listed below. |
+| `[probes]` | How many times a researcher may use each of the task's probes before each submission. See [Probes](#probes). |
 | `[task]` | Values the task reads from `run.settings.task`. `[task.solver]` is the solver: the agent being evaluated, in tasks that evaluate one. |
 | `[sandbox]` | Where containers run, when not on local Docker. See [Sandboxes](#sandboxes). |
 
@@ -177,6 +178,94 @@ Without a number, `run.settings.limits.max_evaluations` is the text
 `"unlimited"`, which `run.starts(...)` accepts as a limit. A task that computes with it, for example to
 size a budget of its own, should use a number from `[task]` instead. `ari extend`
 can go from a number to `"unlimited"`, but not back.
+
+### Probes
+
+A probe is a low-fidelity check that a researcher runs on unfinished work, to see
+whether it is on the right track before it submits. A task may offer any number of
+them, each with its own name, function and limit:
+
+![A task defines two probes, quick and try_text, each with its own function and limit, and a check_text function that raises an error for a bad input. A researcher calls them with the run_probe tool, giving the probe's name and sometimes an input file, and the reply holds the result and the uses left. It runs them on its draft: each use counts against that probe's limit, a bad input is refused and costs nothing, and none is an evaluation. It then submits one candidate, which is evaluated and can be selected, and the limits start again.](docs/assets/probes.svg)
+
+```python
+def quick(candidate, context):
+    """Two easy cases instead of twenty."""
+    return ari.Evaluation({SCORE: score(candidate, cases=EASY)})
+
+
+def ask(candidate, context):
+    """Try one prompt of the researcher's own."""
+    prompt = json.loads(context.input.read_text())["prompt"]
+    return {"answer": call_model(candidate, prompt)}
+
+
+def check_prompt(candidate, context):
+    if not json.loads(context.input.read_text()).get("prompt"):
+        raise ValueError("The input needs a prompt")
+
+
+ari.Task(..., probes={
+    "quick": ari.Probe(quick, "Score two easy cases.", limit=5),
+    "ask": ari.Probe(ask, "Send the current agent one prompt.", limit=20,
+                     input='{"prompt": text}', check=check_prompt),
+})
+```
+
+| `ari.Probe` field | Meaning |
+| --- | --- |
+| `run` | `(candidate, context)`, trusted code that ARI calls on the host, as it calls an evaluator. It returns an `ari.Evaluation`, with any metrics, or a JSON object of at most 100 KB. |
+| `description` | What the researcher is told the probe does. |
+| `limit` | Times a researcher may use it before each submission. The default is 10. Each submission starts the count again. |
+| `input` | What the researcher's input file must hold, for a probe that takes one. Without it, an input file is refused. The file may hold at most 1 MB. |
+| `check` | `(candidate, context)`, run before the probe. Raise an error to refuse a bad input. |
+
+A plain function works in place of an `ari.Probe` and gets the defaults. Run
+settings can change the limits by name, and 0 turns a probe off:
+
+```toml
+[probes]
+quick = 3
+ask = 0
+```
+
+`candidate` is a frozen copy of the researcher's current files, made under the same
+rules as a submission. `context` is an [evaluator's context](#write-an-evaluator)
+with one more field, `input`, the copied input file or `None`. `context.task` is the
+first case, so a probe can call the task's own evaluator with
+`dataclasses.replace(context, task="case-1")`. A base function returns an
+`ari.Task`, so `dataclasses.replace(task, probes={...})` adds probes to it.
+
+The researcher sees each probe's description and limit in its prompt, and runs one with the
+`run_probe` tool. The reply holds the result. `/history/probes/<id>/` keeps
+`result.json`, the files probed, the input and what the probe saved in
+`context.artifacts`. Files in `context.private_artifacts` and an `Evaluation`'s
+`metadata` are kept from researchers. With the default memory, later researchers see
+earlier probes too; when [`Memory.history`](#memory) is limited, each session sees only its own.
+
+What uses up a limit:
+
+- **Refused before it runs: nothing.** An unknown probe, a missing, unreadable or
+  oversized input, files that could not be submitted, or an error from `check`.
+- **Started: one use**, also when it then fails. A failed probe leaves its error in the
+  records and no result in history.
+
+A probe uses no candidate, review or evaluation and never affects selection. It is recorded
+in `probes.json`, with its input's hash and its code's identity. ARI does not count what
+the probe itself calls: a paid model call in one costs money each time. A probe that
+calls a Harbor evaluator uses that evaluator's own starts.
+
+> **Do not compare runs by their number of evaluations when probes are on.** A
+> researcher limited to 20 evaluations can test many more ideas through probes, so "20
+> evaluations each" is not an equal budget for two models or harnesses.
+> `summary.json`, `ari` and the results page show how many probes were used and repeat
+> this note.
+
+A probe also tells the researcher something about the grader. The closer it is to the
+real evaluation, the more a researcher can tune against it, so probe with other cases
+than the ones you score.
+
+Changing `[probes]` needs a new run directory or `ari extend`. The probes' code is part of
+`task.py`, so changing it needs a new run directory.
 
 ### Sandboxes
 
@@ -410,6 +499,8 @@ DIR/
         diff.patch           changes from the parent
         validity/            verdicts
         evaluations/         results and artifacts
+      history/probes/<id>/   what researchers saw of each probe, when the task has probes
+      probes.json, probes/   every probe that started, with its files
       agent/invocations/     researcher logs and trajectories
       agent/inputs/          each start's exact prompt and input manifest
       agent/retained/        files exported after each start, when they are kept
@@ -1457,7 +1548,8 @@ before failing stays recorded.
 and how to submit. In its container, `/workspace/candidate/` holds the editable
 files, `/context/` holds the task's read-only files, and `/history/`
 holds every earlier candidate with its diff, verdict and results, summarized in
-`/history/index.json`. [Memory](#memory) lists the files.
+`/history/index.json`. [Memory](#memory) lists the files. When the task offers
+[probes](#probes), the researcher can also check its work with them before it submits.
 
 The researcher submits with the `record_candidate` tool, which ARI serves as an
 MCP server named `autoresearch`. A terminal agent can run

@@ -134,6 +134,7 @@ def _codex_server(agent, server) -> bool:
 
 _SOCKET = "/run/autoresearch/controller.sock"
 _PROXY = "/opt/autoresearch/mcp_proxy.py"
+_PROBES = "/opt/autoresearch/probes.json"  # the proxy reads the file beside it
 
 
 def _isolation(task: Path, recorder) -> Path:
@@ -176,8 +177,8 @@ def run_filesystem_agent(
 
     ``readonly`` maps host paths to read-only mount points. ``workspace`` is
     mounted read-write at ``/workspace``. With a ``recorder``, the agent also
-    gets an MCP server named ``autoresearch`` whose ``record_candidate`` tool
-    reaches the recorder through a mounted socket. The agent's logs and
+    gets an MCP server named ``autoresearch`` whose ``record_candidate`` tool, and
+    ``run_probe`` when the recorder has probes, reach the recorder through a mounted socket. The agent's logs and
     trajectory are saved under ``evidence``.
 
     The container has a read-only root filesystem, no capabilities, and no
@@ -241,9 +242,13 @@ def run_filesystem_agent(
     ).model_dump_toml(), encoding="utf-8")
     mounts = []
     for source, target in readonly.items():
-        if target in {"/", "/workspace", "/run/autoresearch", "/opt/autoresearch/mcp_proxy.py"}:
+        if target in {"/", "/workspace", "/run/autoresearch", _PROXY, _PROBES}:
             raise ValueError("Read-only input shadows a reserved filesystem-agent mount")
         mounts.append({"type": "bind", "source": str(Path(source).resolve()), "target": target, "read_only": True})
+    if getattr(recorder, "probe_tools", None):
+        write_json(task / "probes.json", recorder.probe_tools)
+        mounts.append({"type": "bind", "source": str((task / "probes.json").resolve()), "target": _PROBES,
+                       "read_only": True})
     if candidate_at is None:
         mounts.append({"type": "bind", "source": str(workspace.resolve()), "target": "/workspace"})
     else:

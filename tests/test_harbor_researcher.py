@@ -111,6 +111,7 @@ def test_native_harbor_researcher_dispatches_to_recorder_without_custom_agent(tm
     mounts = {mount["target"]: mount for mount in config.environment.mounts}
     assert mounts["/context"]["read_only"] is True
     assert mounts["/run/autoresearch"]["read_only"] is True
+    assert "/opt/autoresearch/probes.json" not in mounts
     assert mounts["/opt/autoresearch/mcp_proxy.py"]["read_only"] is True
     assert not mounts["/workspace"].get("read_only", False)
     isolation = json.loads(config.environment.extra_docker_compose[0].read_text())["services"]["main"]
@@ -197,3 +198,15 @@ def test_codex_keeps_its_own_config_and_waits_for_a_submission_as_long_as_its_se
     with pytest.raises(ValueError, match="reserves it for the candidate recorder"):
         agent.run("Fixture instruction", workspace=tmp_path / "w2", evidence=tmp_path / "e2",
                   recorder=Recorder(), jobs_root=tmp_path / "jobs")
+
+
+def test_a_task_with_probes_mounts_their_list_beside_the_tools_client(tmp_path, monkeypatch):
+    configs, _ = fake_jobs(monkeypatch)
+    recorder = Recorder()
+    recorder.probe_tools = [{"name": "quick", "description": "Look.", "limit": 2, "input": None}]
+    CodingAgent(agent=AgentConfig(name="codex", model_name="fixture-model"), image=IMAGE).run(
+        "Fixture instruction", workspace=tmp_path / "workspace", evidence=tmp_path / "first", readonly={},
+        recorder=recorder, jobs_root=tmp_path / "jobs")
+    mount = next(mount for mount in configs[0].environment.mounts
+                 if mount["target"] == "/opt/autoresearch/probes.json")
+    assert mount["read_only"] is True and json.loads(Path(mount["source"]).read_text()) == recorder.probe_tools

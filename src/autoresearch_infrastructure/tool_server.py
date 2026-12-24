@@ -1,10 +1,18 @@
-"""Serve ``record_candidate`` to an agent in a container over a Unix socket."""
+"""Serve ``record_candidate``, and ``run_probe`` when a task has probes, to an agent in a container over a Unix socket."""
 
 import json
 import socket
 import socketserver
 import threading
 from pathlib import Path
+
+
+def dispatcher(runner, name):
+    """The recorder's method for a tool, by the tool's name."""
+    call = getattr(runner, f"dispatch_{name}", None) if name in ("record_candidate", "run_probe") else None
+    if call is None:
+        raise ValueError("Unknown tool")
+    return call
 
 
 class _UnixServer(socketserver.ThreadingUnixStreamServer):
@@ -33,12 +41,9 @@ class CandidateToolServer:
                     if not line or len(line) > 8_000_000:
                         raise ValueError("Invalid bounded tool request")
                     value = json.loads(line)
-                    if value.get("name") != "record_candidate":
-                        raise ValueError("Unknown tool")
+                    call = dispatcher(outer.runner, value.get("name"))
                     with outer.dispatch_lock:
-                        result = outer.runner.dispatch_record_candidate(
-                            outer.session_id, value.get("arguments", {})
-                        )
+                        result = call(outer.session_id, value.get("arguments", {}))
                 except Exception as exc:
                     result = {"error": str(exc)}
                 try:

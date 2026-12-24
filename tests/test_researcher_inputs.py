@@ -116,7 +116,7 @@ def test_default_inputs_keep_the_standard_prompt_and_record_each_start(example, 
     assert plan["reviewer_image"] == IMAGE and plan["review_environment"] is None
     standard = plan["instructions"].rstrip() + "\n\n" + RESEARCHER_PROTOCOL.substitute(
         starting_version="The unchanged baseline is `candidate-0001`. Your starting version is `candidate-0001`.",
-        repeats=1, memory_rows="",
+        probes="", repeats=1, memory_rows="",
         parent_evidence="Read its evidence at `/history/candidates/candidate-0001/` before editing.",
         after_recording=ONE_SUBMISSION, history_row=COMPACT[0], evidence_guide=COMPACT[1],
         context_row="| `/context/` | Read-only task material. |\n", readonly="`/context` and `/history` are",

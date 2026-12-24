@@ -24,6 +24,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .sandbox import checked, get_into, put, valid_request
+from .tool_server import dispatcher
 
 REQUESTS = "/tmp/autoresearch"
 _MAX_REQUEST = 8_000_000
@@ -154,16 +155,16 @@ class AgentSession:
                 if local.stat().st_size > _MAX_REQUEST:
                     raise ValueError("Invalid bounded tool request")
                 value = json.loads(local.read_text(encoding="utf-8"))
-            if not isinstance(value, dict) or value.get("name") != "record_candidate":
+            if not isinstance(value, dict):
                 raise ValueError("Unknown tool")
+            call = dispatcher(self.recorder, value.get("name"))
             left_out = await _retry(lambda: get_into(environment, source, directory))
             if left_out:
                 raise ValueError("The candidate holds links or special files, which cannot be saved: "
                                  + ", ".join(left_out[:10]))
             watched = [self.candidate, *self.inputs]
             before = [_fingerprint(path) for path, _ in watched]
-            result = await asyncio.to_thread(
-                self.recorder.dispatch_record_candidate, "research", value.get("arguments", {}))
+            result = await asyncio.to_thread(call, "research", value.get("arguments", {}))
         except Exception as error:
             return {"error": str(error)}
         try:
@@ -171,8 +172,10 @@ class AgentSession:
                 if _fingerprint(path) != old:  # the next parent's files, or the updated history
                     await _retry(lambda p=path, t=target: put(environment, p, t))
         except Exception as error:
-            # The candidate is recorded, but its successor's files did not arrive, so the session must not go on.
             self.errors.append(f"{type(error).__name__}: {error}")
+            if value["name"] == "run_probe":  # its result is in the reply; only its files in /history are missing
+                return {**result, "warning": "/history could not be updated"}
+            # The candidate is recorded, but its successor's files did not arrive, so the session must not go on.
             return {**result, "next": None, "stopped": "the sandbox could not be updated"}
         return result
 

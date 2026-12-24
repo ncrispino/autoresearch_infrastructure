@@ -226,6 +226,8 @@ class Start:
     ``layout`` is the memory's layout, which decides the files each candidate has.
     ``baseline`` is false when the run began from an unscored template. Then
     ``parent_id`` is ``"seed"`` until a candidate is selected.
+    ``probes`` describes each probe the researcher may run: its ``name``,
+    ``description``, ``limit`` before each submission, and ``input`` file, if any.
     """
 
     number: int
@@ -241,6 +243,7 @@ class Start:
     candidate_at: str | None = None
     layout: str = "compact"
     baseline: bool = True
+    probes: tuple[dict, ...] = ()
 
 
 def present(inputs: ResearcherInputs, start: Start) -> str:

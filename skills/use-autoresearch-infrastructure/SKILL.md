@@ -167,6 +167,9 @@ credentials are passed.
 - The stopping rule is the budget: `ari run` stops when any limit is reached.
   Agree the limits with the user. If the user can say what is good enough, set the
   objective's `target`, which also stops the run once one candidate meets it.
+- To let the researcher try unfinished work on something cheap before it submits, give
+  the task [probes](references/low-fidelity.md#probe-before-submitting). Tell the user that
+  runs with probes must not be compared by their number of evaluations.
 - To test a result on cases the researcher never saw, plan a second run. See
   [Screen and confirm](references/low-fidelity.md).
 

@@ -15,6 +15,7 @@ from .api import Limits, Metric, Objective
 from .inputs import Environment, Memory
 from .instructions import Instructions
 from .ledger import StartLedger
+from .probes import Probe, named
 from .sandbox import Sandbox
 
 _LIMITS = {
@@ -51,7 +52,7 @@ class Task:
         the starting files itself. The reviewer judges each rule. A ``Path``
         names a Markdown file to read.
 
-    Three optional parts refine these:
+    Four optional parts refine these:
 
     ``validity``
         ``(candidate, ValidityContext) -> Validity``. Rules that code can decide
@@ -63,6 +64,11 @@ class Task:
         Read-only files for the researcher, by name under ``/context``. A
         ``Path`` to a file or directory is copied, text is written as is, and
         any other value is saved as JSON.
+
+    ``probes``
+        Low-fidelity checks a researcher may run on unfinished work before it
+        submits, by name: ``{"quick": ari.Probe(run, "What it does", limit=5)}``.
+        They use no candidate or evaluation and never affect selection.
 
     Five more change what the researcher is given or where agents run. Their
     defaults reproduce the standard run:
@@ -114,6 +120,7 @@ class Task:
     review_environment: Path | str | None = None
     researcher_timeout: float | None = None
     instruction_split: dict | None = None
+    probes: dict[str, Probe | Callable] = field(default_factory=dict)
 
     def __post_init__(self):
         if isinstance(self.instructions, str):
@@ -124,6 +131,7 @@ class Task:
             raise ValueError("environment is an ari.Environment and memory an ari.Memory")
         if self.presenter is not None and not callable(self.presenter):
             raise ValueError("presenter is a function of (inputs, start) returning the prompt")
+        object.__setattr__(self, "probes", named(self.probes))
         object.__setattr__(self, "transforms", tuple(self.transforms))
         if any(not callable(transform) for transform in self.transforms):
             raise ValueError("transforms are functions of ResearcherInputs returning ResearcherInputs")
@@ -178,6 +186,10 @@ class RunSettings:
         selectable, and starts researchers from it. ``trust_seed = true``
         accepts the unchanged starting files without a reviewer, once the task's
         validity function accepts them. Every changed candidate is still reviewed.
+    ``[probes]``
+        How many times a researcher may use each of the task's probes before
+        each submission, by the probe's name. 0 turns one off. A probe not named
+        here keeps the limit the task gives it.
     ``[task]``
         Values the task reads, such as the solver it evaluates.
     ``[sandbox]``
@@ -197,6 +209,7 @@ class RunSettings:
     review: dict = field(default_factory=lambda: dict(_REVIEW))
     sandbox: Sandbox | None = None
     baseline: bool = True
+    probes: dict = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> RunSettings:
@@ -204,7 +217,7 @@ class RunSettings:
 
     @classmethod
     def parse(cls, data: dict) -> RunSettings:
-        tables = {"limits", "researcher", "reviewer", "review", "task", "sandbox", "baseline"}
+        tables = {"limits", "researcher", "reviewer", "review", "task", "sandbox", "baseline", "probes"}
         if set(data) - tables:
             raise ValueError(f"Run settings accept only {sorted(tables)}; found {sorted(set(data) - tables)}")
         limits = data.get("limits", {})
@@ -234,8 +247,11 @@ class RunSettings:
         unused = sorted({"rejected_baseline", "trust_seed"} & set(data.get("review", {})))
         if not baseline and unused:
             raise ValueError(f"[review] {unused[0]} is about the baseline, but these settings say baseline = false")
+        probes = data.get("probes", {})
+        if not isinstance(probes, dict) or any(type(limit) is not int or limit < 0 for limit in probes.values()):
+            raise ValueError("[probes] gives each probe's limit before each submission, a nonnegative integer")
         return cls(Limits(**fields), researcher, reviewer, dict(data.get("task", {})), review,
-                   Sandbox.parse(data["sandbox"]) if "sandbox" in data else None, baseline)
+                   Sandbox.parse(data["sandbox"]) if "sandbox" in data else None, baseline, dict(probes))
 
     @property
     def repeats(self) -> int:

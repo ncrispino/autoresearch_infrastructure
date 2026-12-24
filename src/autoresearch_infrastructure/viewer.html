@@ -722,6 +722,7 @@
       const side = build("div", "", facts([
         ["Candidates", s.candidates.length + (start ? ", including the start" : "")],
         s.template && ["Started from", "Template, not scored"],
+        s.probes?.length > 0 && ["Probes", s.probes.length + ", not counted as evaluations"],
         ...shown.map(m => [m.name, build("span", "", numberText(measurement(m, e)),
           limits(m) && build("span", "sub", limits(m)))]),
         others.length > shown.length && ["Other metrics", others.length - shown.length + " in the candidate"],
@@ -923,6 +924,21 @@
         (anyOver ? " ! means a metric limit failed." : "")));
       wrap.append(metric, outcomes); target.append(wrap);
       update(); resizeProgress = update;
+    }
+    // What researchers checked before they submitted. Closed by default: it is not a result.
+    function probeList(s, target) {
+      if (!s.probes?.length) return;
+      const list = build("details", "", build("summary", "", "Probes ", build("span", "count", String(s.probes.length))));
+      list.id = "probe-list";
+      const outcome = p => p.result?.metrics && !Array.isArray(p.result.metrics)
+        ? Object.entries(p.result.metrics).map(([name, value]) => name + " " + (numeric(value) ? chartNumber(value) : value)).join(", ")
+        : p.result ? JSON.stringify(p.result) : p.error || "—";
+      list.append(build("p", "note", "Quick checks of unfinished work. They are not counted as evaluations and never affect " +
+        "selection. Do not compare models, harnesses or runs by their number of evaluations alone."),
+      build("div", "table-scroll", table(["Probe", "Kind", "Session", "Before", "Status", "Result"], s.probes.map(p => [
+        build("span", "id", p.id), p.probe, p.session == null ? "—" : String(p.session),
+        p.submitted_as || "no submission", words(p.status), build("span", "clamp", outcome(p))]))));
+      target.append(list);
     }
     const MANY_CANDIDATES = 12, TABLE_METRICS = 4;
     function candidateList(s, target) {
@@ -1999,6 +2015,7 @@
       progress(s, target);
       if (s.objective_policy) target.append(definitions(s));
       candidateList(s, target);
+      probeList(s, target);
       researcherOverview(s, target);
       document.querySelector("#detail").replaceChildren();
       const first = s.candidates.find(c => c.id === selectedId(s)) || s.candidates.at(-1);
