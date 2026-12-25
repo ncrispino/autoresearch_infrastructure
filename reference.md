@@ -240,9 +240,10 @@ workspace = true
 # file_mb = 10      # a larger file is listed, but its content is not saved
 ```
 
-The run page then has a section "Workspace by round". Choose a round to list its files,
-open the start or end version of any of them, read the differences, and see
-which `/context` and `/history` files were mounted. A round that failed is saved
+The run page then has a section "Workspace by round". Choose a round to see
+its files as a tree: the workspace first, then the read-only `/context` and `/history`.
+Beside the tree are all changes of the round. Choose a workspace file to see only its changes, or its
+start or end version. A round that failed is saved
 too. One that was interrupted keeps at least how it began.
 
 - A file marked "Named" has its path in one of the agent's tool calls. The others were available.

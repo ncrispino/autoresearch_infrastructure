@@ -56,7 +56,7 @@ For a new task, copy `rehearse.py` beside its `task.py` and change `ROUNDS` to e
 make sense there. If its evaluator starts models or solver trials, those still
 cost money: replace them with saved results first, or ask for approval.
 
-Open "Workspace by round" on the page and check both rounds.
+Open "Workspace by round" on the page and check both rounds in the file tree.
 
 Round 1:
 
