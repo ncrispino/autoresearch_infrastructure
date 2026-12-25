@@ -1,0 +1,8 @@
+[
+  ["I was charged twice this month", "billing"],
+  ["Please send last year's invoice", "billing"],
+  ["My password does not work", "access"],
+  ["The account is locked", "access"],
+  ["Do you ship to Norway?", "other"],
+  ["Thanks, all good now", "other"]
+]

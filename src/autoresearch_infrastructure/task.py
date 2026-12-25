@@ -12,11 +12,13 @@ from pathlib import Path
 from typing import Any
 
 from .api import Limits, Metric, Objective
+from .file_limits import ExpectedEvidence, FileLimits
 from .inputs import Environment, Memory
 from .instructions import Instructions
 from .ledger import StartLedger
 from .probes import Probe, named
 from .sandbox import Sandbox
+from .workspace_debug import Debug
 
 _LIMITS = {
     "candidates": "max_candidates",
@@ -70,6 +72,11 @@ class Task:
         submits, by name: ``{"quick": ari.Probe(run, "What it does", limit=5)}``.
         They use no candidate or evaluation and never affect selection.
 
+    ``expected_evidence``
+        An ``ari.ExpectedEvidence(files=32, file_mb=3.5)``: about what one
+        evaluation saves. ``ari check`` compares it with the ``[files]`` limits
+        and warns before anything is paid for. It limits nothing itself.
+
     Five more change what the researcher is given or where agents run. Their
     defaults reproduce the standard run:
 
@@ -121,6 +128,7 @@ class Task:
     researcher_timeout: float | None = None
     instruction_split: dict | None = None
     probes: dict[str, Probe | Callable] = field(default_factory=dict)
+    expected_evidence: ExpectedEvidence | None = None
 
     def __post_init__(self):
         if isinstance(self.instructions, str):
@@ -131,6 +139,8 @@ class Task:
             raise ValueError("environment is an ari.Environment and memory an ari.Memory")
         if self.presenter is not None and not callable(self.presenter):
             raise ValueError("presenter is a function of (inputs, start) returning the prompt")
+        if self.expected_evidence is not None and not isinstance(self.expected_evidence, ExpectedEvidence):
+            raise ValueError("expected_evidence is an ari.ExpectedEvidence")
         object.__setattr__(self, "probes", named(self.probes))
         object.__setattr__(self, "transforms", tuple(self.transforms))
         if any(not callable(transform) for transform in self.transforms):
@@ -190,6 +200,11 @@ class RunSettings:
         How many times a researcher may use each of the task's probes before
         each submission, by the probe's name. 0 turns one off. A probe not named
         here keeps the limit the task gives it.
+    ``[files]``
+        How large saved and provided files may be. See ``ari.FileLimits``.
+    ``[debug]``
+        ``workspace = true`` saves each researcher's workspace at the start and
+        end of its session, to look at afterwards. See ``ari.Debug``.
     ``[task]``
         Values the task reads, such as the solver it evaluates.
     ``[sandbox]``
@@ -210,6 +225,8 @@ class RunSettings:
     sandbox: Sandbox | None = None
     baseline: bool = True
     probes: dict = field(default_factory=dict)
+    files: FileLimits = FileLimits()
+    debug: Debug = Debug()
 
     @classmethod
     def load(cls, path: Path) -> RunSettings:
@@ -217,7 +234,8 @@ class RunSettings:
 
     @classmethod
     def parse(cls, data: dict) -> RunSettings:
-        tables = {"limits", "researcher", "reviewer", "review", "task", "sandbox", "baseline", "probes"}
+        tables = {"limits", "researcher", "reviewer", "review", "task", "sandbox", "baseline", "probes", "files",
+                  "debug"}
         if set(data) - tables:
             raise ValueError(f"Run settings accept only {sorted(tables)}; found {sorted(set(data) - tables)}")
         limits = data.get("limits", {})
@@ -251,7 +269,8 @@ class RunSettings:
         if not isinstance(probes, dict) or any(type(limit) is not int or limit < 0 for limit in probes.values()):
             raise ValueError("[probes] gives each probe's limit before each submission, a nonnegative integer")
         return cls(Limits(**fields), researcher, reviewer, dict(data.get("task", {})), review,
-                   Sandbox.parse(data["sandbox"]) if "sandbox" in data else None, baseline, dict(probes))
+                   Sandbox.parse(data["sandbox"]) if "sandbox" in data else None, baseline, dict(probes),
+                   FileLimits.parse(data.get("files", {})), Debug.parse(data.get("debug", {})))
 
     @property
     def repeats(self) -> int:

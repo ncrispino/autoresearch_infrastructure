@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import autoresearch_infrastructure as ari
 from autoresearch_infrastructure import launch
 from autoresearch_infrastructure.inputs import Environment, Memory, ResearcherInputs, Start, present
 from autoresearch_infrastructure.instructions import Instructions
@@ -522,7 +523,7 @@ def test_a_changed_export_is_refused_before_the_next_start(tmp_path):
     from autoresearch_infrastructure import search
     from autoresearch_infrastructure.persistence import write_json
 
-    research = SimpleNamespace(root=tmp_path)
+    research = SimpleNamespace(root=tmp_path, files=ari.FileLimits())
     (tmp_path / "workspace/notes").mkdir(parents=True)
     (tmp_path / "workspace/notes/a.txt").write_text("kept")
     (tmp_path / "workspace/link").symlink_to("/etc/passwd")

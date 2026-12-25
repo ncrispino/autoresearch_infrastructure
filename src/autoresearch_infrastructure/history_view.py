@@ -25,9 +25,6 @@ from pathlib import Path, PurePosixPath
 
 from .persistence import write_json
 
-# A larger file is listed but not copied, unless the evaluator named it in ``Evaluation.artifacts``.
-MAX_UNNAMED_ARTIFACT_BYTES = 10_000_000
-
 
 def write_candidate(research, candidate_id: str, target: Path) -> None:
     """Write one candidate's directory of the compact view."""
@@ -140,16 +137,9 @@ def _outcome(research, cell: dict, target: Path, folder: PurePosixPath) -> dict:
         outcome["error"] = (
             "the evaluator reported that the measurement did not finish" if result
             else ": ".join(filter(None, (attempt["status"].replace("_", " "), attempt.get("error")))))
-    artifacts = (research.output / attempt["result_path"]).parent / "artifacts"
-    trajectory = _trajectory(research, result, artifacts)
-    named = result.get("published_artifacts")
-    published, omitted = [], []
-    for name, size in _regular_files(artifacts):
-        if named is not None and name not in named and name != trajectory:
-            continue
-        if named is None and name != trajectory and size > MAX_UNNAMED_ARTIFACT_BYTES:
-            omitted.append({"name": name, "bytes": size})
-            continue
+    artifacts, trajectory, names, omitted = _chosen_files(research, attempt, result)
+    published = []
+    for name in names:
         destination = target / folder / name
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(artifacts / name, destination)
@@ -163,11 +153,48 @@ def _outcome(research, cell: dict, target: Path, folder: PurePosixPath) -> dict:
     return outcome
 
 
+def _chosen_files(research, attempt: dict, result: dict) -> tuple[Path, str | None, list[str], list[dict]]:
+    """What an attempt saved: its directory, its trajectory, the files researchers get, and those only listed.
+
+    A file over ``history_file_mb`` is only listed, unless the evaluator named it in ``Evaluation.artifacts``.
+    """
+    artifacts = (research.output / attempt["result_path"]).parent / "artifacts"
+    trajectory = _trajectory(research, result, artifacts)
+    named, most = result.get("published_artifacts"), research.files.most("history_file_mb")
+    names, omitted = [], []
+    for name, size in _regular_files(artifacts):
+        if named is not None and name not in named and name != trajectory:
+            continue
+        if named is None and name != trajectory and size > most:
+            omitted.append({"name": name, "bytes": size})
+        else:
+            names.append(name)
+    return artifacts, trajectory, names, omitted
+
+
+def omitted_files(research) -> list[dict]:
+    """Every evaluation file that researchers see listed but cannot read, because of its size."""
+    found = []
+    for candidate_id in research.candidates:
+        for cell in research.evidence(candidate_id).get("cells", {}).values():
+            for attempt in cell.get("trial_starts", [])[-1:]:
+                result = attempt.get("result", {}) if attempt["status"] == "completed" else {}
+                if attempt["status"] != "started":
+                    found += [{"candidate_id": candidate_id, "case": cell["task_id"], "repeat": cell["repeat"], **item}
+                              for item in _chosen_files(research, attempt, result)[3]]
+    return found
+
+
 def _trajectory(research, result: dict, artifacts: Path) -> str | None:
     """The saved trajectory's path within the attempt's artifacts, when it names one there."""
     path = (result.get("trajectory") or {}).get("path")
     prefix = f"/{artifacts.relative_to(research.root).as_posix()}/"
     return path.removeprefix(prefix) if isinstance(path, str) and path.startswith(prefix) else None
+
+
+def saved_files(research, attempt: dict) -> list[tuple[str, int]]:
+    """Names and sizes of the files one evaluation attempt saved for researchers."""
+    return _regular_files((research.output / attempt["result_path"]).parent / "artifacts")
 
 
 def _regular_files(root: Path) -> list[tuple[str, int]]:

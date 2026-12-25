@@ -90,7 +90,7 @@ def _copy_images(source: Path, destination: Path) -> None:
             continue
         total += item.stat().st_size
         if total > MAX_ATIF_BYTES:
-            raise RuntimeError("Autoresearch ATIF media exceeds 50 MB")
+            raise RuntimeError(f"A trajectory's images exceed 50 MB at {item.name}, in {images}")
         target = destination / "images" / item.relative_to(images)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(item, target)
@@ -247,7 +247,8 @@ def publish_atif(
     """Publish one validated ATIF document as evidence and a Harbor trial."""
     data = format_trajectory_json(document.to_json_dict()).encode("utf-8")
     if len(data) > MAX_ATIF_BYTES:
-        raise RuntimeError("Autoresearch ATIF trajectory exceeds 50 MB")
+        raise RuntimeError(f"The {role} trajectory is {len(data) / 1e6:,.1f} MB, and Harbor evidence may hold 50 MB: "
+                           f"{evidence_path}")
     write_bytes(evidence_path, data)
     if native_assets is not None:
         _copy_images(native_assets, evidence_path.parent)

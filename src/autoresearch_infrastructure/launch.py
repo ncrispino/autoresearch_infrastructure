@@ -17,9 +17,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from uuid import uuid4
 
-from . import harbor_environment
+from . import harbor_environment, history_view, workspace_debug
 from . import memory as memory_views
 from .api import Validity, code_identity
+from .file_limits import NO_LIMITS, size
 from .inputs import ResearcherInputs, present
 from .instructions import task_facts
 from .ledger import StartLedger, capacity
@@ -77,6 +78,11 @@ class OpenRun:
             summary["template"] = research.template
         if self.probes is not None:
             summary["probes"] = self.probes.summary()
+        warnings = file_warnings(self)
+        if warnings:
+            summary["warnings"] = warnings
+        if self.settings.debug.workspace:
+            summary["workspace_debugging"] = workspace_debug.summary(research)
         if self.replay is not None:
             summary["reevaluates"] = {
                 "source": str(self.replay_source),
@@ -117,8 +123,46 @@ class OpenRun:
         return summary
 
 
+def planned_warnings(run: OpenRun) -> list[str]:
+    """What the task's own estimate says would not fit the ``[files]`` limits. Known before anything runs."""
+    expected = run.task.expected_evidence
+    return [] if expected is None else expected.warnings(run.settings.files)
+
+
+def file_warnings(run: OpenRun) -> list[str]:
+    """Everything the user should know about file sizes: planned, nearly too large, or left out of /history."""
+    research, files = run.research, run.settings.files
+    found = planned_warnings(run)
+    newest = next(reversed(research.candidates), None)
+    if newest is not None:
+        sizes = [sum(count for _, count in history_view.saved_files(research, attempt))
+                 for cell in research.evidence(newest).get("cells", {}).values()
+                 for attempt in cell.get("trial_starts", []) if attempt["status"] == "completed"]
+        largest, most = max(sizes, default=0), files.most("evidence_total_mb")
+        if largest > 0.8 * most:
+            found.append(f"An evaluation of {newest} saved {size(largest)}, close to the limit of {size(most)}. "
+                         "An evaluation over it fails. Raise evidence_total_mb under [files] in the run settings")
+    omitted = history_view.omitted_files(research)
+    for item in omitted[:5]:
+        found.append(f"{item['candidate_id']}, case {item['case']}, repeat {item['repeat']}: {item['name']} is "
+                     f"{size(item['bytes'])}, so researchers see it listed but cannot read it (limit "
+                     f"{size(files.most('history_file_mb'))}). Name it in Evaluation.artifacts, or raise "
+                     "history_file_mb under [files]")
+    if len(omitted) > 5:
+        found.append(f"{len(omitted) - 5} more evaluation files are listed but not copied to /history")
+    return found
+
+
+def _limit_error(evidence: dict) -> str | None:
+    """Which file limit the newest attempt of an evaluation broke, if one did."""
+    details = [cell["trial_starts"][-1].get("detail") for cell in evidence.get("cells", {}).values()
+               if cell.get("trial_starts")]
+    return next(filter(None, details), None)
+
+
 def _row(research: Research, candidate_id: str) -> dict:
     record, evidence = research.candidates[candidate_id], research.evidence(candidate_id)
+    detail = _limit_error(evidence)
     return {
         "candidate_id": candidate_id,
         "parent_id": record["parent_id"],
@@ -132,6 +176,7 @@ def _row(research: Research, candidate_id: str) -> dict:
         "metrics": evidence.get("metrics"),
         "score": evidence.get("score"),
         "error": evidence.get("error"),
+        **({"detail": detail} if detail else {}),
     }
 
 
@@ -227,8 +272,8 @@ class _Opening:
         task = task.resolved(self.task_file.parent)
         probes = limited(task.probes, settings.probes)
         environments = {
-            "environment": harbor_environment.load(task.environment.harbor) if task.environment.harbor else None,
-            "review-environment": (harbor_environment.load(task.review_environment)
+            "environment": harbor_environment.load(task.environment.harbor, settings.files) if task.environment.harbor else None,
+            "review-environment": (harbor_environment.load(task.review_environment, settings.files)
                                    if task.review_environment is not None else None),
         }
         if (settings.researcher is not None and environments["environment"] is None and self.image is None) or (
@@ -255,7 +300,7 @@ class _Opening:
             for name, environment in environments.items():
                 if environment is not None:
                     staged[name] = harbor_environment.stage(environment, output / f".stage-{uuid4().hex}")
-            digests = {name: task_context_digest(path) for name, path in staged.items()}
+            digests = {name: task_context_digest(path, settings.files, label=name) for name, path in staged.items()}
         except BaseException:
             _discard(staged)
             raise
@@ -326,6 +371,7 @@ class _Opening:
             progress=self.progress,
             extends=source / "research" if source else None,
             baseline=settings.baseline,
+            files=settings.files,
         )
         return OpenRun(task, settings, research, output, self.image, ledger, inputs,
                        prepared["environment"], prepared["review-environment"], replay, self.replayed,
@@ -355,7 +401,7 @@ def _place(output: Path, staged: dict, digests: dict) -> None:
         final = output / name
         if final.exists() or final.is_symlink():
             try:
-                same = task_context_digest(final) == digests[name]
+                same = task_context_digest(final, NO_LIMITS) == digests[name]
             except ValueError as exc:
                 _discard(staged)
                 raise changed from exc
@@ -532,7 +578,7 @@ def _unchecked(candidate, context):
 
 def check_run(run: OpenRun) -> dict:
     """Report the opened run without starting, building or pulling anything."""
-    return run.summary("checked")
+    return run.summary("checked", file_limits=run.settings.files.describe())
 
 
 def prepare_run(run: OpenRun) -> dict:
@@ -580,7 +626,7 @@ def record_workspace(run: OpenRun) -> dict:
     return run.save(run.summary("recorded" if measured else "not_measured", recorded=result["candidate_id"]))
 
 
-def run_researchers(run: OpenRun) -> dict:
+def run_researchers(run: OpenRun, agent=None) -> dict:
     """Measure the baseline, then let researchers propose until a budget runs out.
 
     Each researcher starts from the selected candidate and may submit one new
@@ -594,21 +640,16 @@ def run_researchers(run: OpenRun) -> dict:
 
     With ``baseline = false`` in the settings nothing is measured first.
     Researchers start from the unscored template until a candidate is selected.
+
+    ``agent`` replaces the agent of ``[researcher]``, to rehearse a task without
+    a model: any object with ``run(prompt, workspace=, evidence=, readonly=,
+    recorder=, jobs_root=)``. See ``examples/workspace-debugging``.
     """
     settings, research, ledger = run.settings, run.research, run.ledger
     if settings.researcher is None:
         raise ValueError("run needs a [researcher] in the settings; use record to evaluate your own edits")
-    from .coding_agent import CodingAgent
-
-    where = {"image": run.image} if run.environment is None else {"environment": run.environment}
-    if run.task.environment.candidate_at is not None:
-        where["candidate_at"] = run.task.environment.candidate_at
-    if settings.sandbox is not None:
-        where["sandbox"] = settings.sandbox
-    # The task's own limit applies unless the settings give one.
-    researcher = {**settings.researcher, "override_timeout_sec": settings.researcher.get("override_timeout_sec")
-                  or run.task.researcher_timeout or 600}
-    agent = CodingAgent(agent=researcher, **where)
+    if agent is None:
+        agent = _researcher(run)
     inputs = run.inputs
     present_start = run.task.presenter or present
     repeats = settings.repeats
@@ -657,7 +698,7 @@ def run_researchers(run: OpenRun) -> dict:
                     context=run.context, history=history or research.root / "history",
                     refresh=lambda: view(parent),  # rebuilds the view in place
                     retain=inputs.environment.workspace == "keep",
-                    probes=run.probes, submissions=start.submissions, advance=advance, candidate=candidate_path(start),
+                    probes=run.probes, debug=settings.debug, submissions=start.submissions, advance=advance, candidate=candidate_path(start),
                     record={**manifest, "presenter": _identity(run.task.presenter) or "default",
                             "environment": run.environment.prepared() if run.environment else None},
                 )})
@@ -678,6 +719,21 @@ def run_researchers(run: OpenRun) -> dict:
     return run.save(summary)
 
 
+def _researcher(run: OpenRun):
+    """The Harbor agent that ``[researcher]`` describes, in this run's container."""
+    from .coding_agent import CodingAgent
+
+    where = {"image": run.image} if run.environment is None else {"environment": run.environment}
+    if run.task.environment.candidate_at is not None:
+        where["candidate_at"] = run.task.environment.candidate_at
+    if run.settings.sandbox is not None:
+        where["sandbox"] = run.settings.sandbox
+    # The task's own limit applies unless the settings give one.
+    researcher = {**run.settings.researcher, "override_timeout_sec": run.settings.researcher.get("override_timeout_sec")
+                  or run.task.researcher_timeout or 600}
+    return CodingAgent(agent=researcher, **where)
+
+
 def _check_baseline(research: Research, measure_rejected: bool) -> None:
     """Raise unless researchers may start from the baseline."""
     if research.measured(BASELINE):
@@ -691,7 +747,9 @@ def _check_baseline(research: Research, measure_rejected: bool) -> None:
     if research.rejected_by_reviewer(BASELINE) and not measure_rejected:
         raise RuntimeError("The reviewer rejected the baseline, so no researcher was started. To measure it "
                            'anyway and let researchers fix it, write rejected_baseline = "continue" under [review]')
-    raise RuntimeError("The baseline is not valid and fully measured, so no researcher was started")
+    detail = _limit_error(research.evidence(BASELINE))
+    raise RuntimeError("The baseline is not valid and fully measured, so no researcher was started"
+                       + (f". {detail}. An opened run keeps its settings, so continue it with ari extend" if detail else ""))
 
 
 def _complete(run: OpenRun, candidate_id: str) -> bool:

@@ -5,7 +5,6 @@ import os
 import pytest
 
 from autoresearch_infrastructure.source_tree import (
-    TASK_CONTEXT_MAX_FILE_BYTES,
     diff_trees,
     evaluation_evidence_digest,
     evidence_digest,
@@ -135,7 +134,7 @@ def test_evidence_digest_binds_binary_runtime_artifacts_and_limits(tmp_path):
     before = evidence_digest(evidence)
     artifact.write_bytes(b"\xff\x00changed")
     assert evidence_digest(evidence) != before
-    with pytest.raises(ValueError, match="digest limits"):
+    with pytest.raises(ValueError, match="trajectory.pyc is 9 bytes, over the limit of 2 bytes for one file"):
         evidence_digest(evidence, max_file_bytes=2)
 
 
@@ -144,7 +143,7 @@ def test_evaluation_evidence_digest_accepts_allowed_large_atif(tmp_path):
     evidence.mkdir()
     (evidence / "agent-trajectory.json").write_bytes(b"x" * 8_000_001)
 
-    assert len(evaluation_evidence_digest(evidence, cells=1)) == 64
+    assert len(evaluation_evidence_digest(evidence)) == 64
 
 
 def test_task_context_digest_has_a_large_but_finite_file_bound(tmp_path):
@@ -152,9 +151,9 @@ def test_task_context_digest_has_a_large_but_finite_file_bound(tmp_path):
     context.mkdir()
     history = context / "history.json.gz"
     with history.open("wb") as stream:
-        stream.truncate(TASK_CONTEXT_MAX_FILE_BYTES + 1)
+        stream.truncate(256 * 1024 * 1024 + 1)
 
-    with pytest.raises(ValueError, match="digest limits"):
+    with pytest.raises(ValueError, match="history.json.gz is 268.4 MB, over the limit of 268.4 MB for one file. Raise context_file_mb"):
         task_context_digest(context)
 
 

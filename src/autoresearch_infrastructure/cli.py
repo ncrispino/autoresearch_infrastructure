@@ -3,10 +3,12 @@
 import argparse
 import contextlib
 import json
+import math
 import shlex
 import sys
 from pathlib import Path
 
+from .file_limits import size
 from .ledger import UNLIMITED
 
 
@@ -43,6 +45,8 @@ def main(argv=None):
         command.add_argument("output", type=Path, help="A run directory or an experiment output")
         if name == "view":
             command.add_argument("--html", type=Path, required=True, help="A new file to write")
+            command.add_argument("--max-mb", type=_megabytes,
+                                 help="The most MB of agent trajectories the page may hold, or unlimited; default 50")
         if name == "serve":
             command.add_argument("--port", type=int, help="Port to listen on; default is the first free one from 8710")
             command.add_argument("--host", default="127.0.0.1",
@@ -104,13 +108,21 @@ def main(argv=None):
                 with contextlib.suppress(KeyboardInterrupt):
                     server.serve_forever()
         elif args.command == "view":
-            print(json.dumps(write_html_preview(output, args.html, partial_evidence=args.partial_evidence)))
+            print(json.dumps(write_html_preview(output, args.html, partial_evidence=args.partial_evidence,
+                                                max_bytes=args.max_mb and args.max_mb * 1_000_000)))
         else:
             print(json.dumps(build_index(output, partial_evidence=args.partial_evidence), indent=2))
     except (ValueError, OSError) as error:
         print(f"ari {args.command}: {type(error).__name__}: {error}", file=sys.stderr)
         return 2
     return 0
+
+
+def _megabytes(text: str) -> float:
+    value = math.inf if text == UNLIMITED else float(text)
+    if not value > 0:
+        raise ValueError(text)
+    return value
 
 
 def _instructions(args) -> int:
@@ -161,6 +173,9 @@ def _task_command(args) -> int:
                                   reevaluates=args.source if args.command == "import" else None,
                                   reviewer_image=args.reviewer_image)
             with run.research:
+                if args.command in ("run", "record", "prepare"):
+                    for warning in launch.planned_warnings(run):  # before anything is paid for
+                        print("Warning:", warning, file=sys.stderr)
                 if args.json:
                     # Harbor prints progress to stdout; --json promises one JSON document there.
                     with contextlib.redirect_stdout(sys.stderr):
@@ -185,7 +200,7 @@ def _print(summary: dict) -> None:
     reason = summary.get("error") or summary.get("stopped")
     print("Status:", summary["status"] + (f" ({reason})" if reason else ""))
     for row in summary["candidates"]:
-        detail = row["metrics"] if row["metrics"] else "; ".join(row["reasons"]) or row["error"] or ""
+        detail = row["metrics"] if row["metrics"] else "; ".join(row["reasons"]) or row.get("detail") or row["error"] or ""
         print(f"  {row['candidate_id']}  {row['status']:<8}  {row['evaluation']:<11}  {detail}")
     print("Selected:", summary["selected"])
     budget = summary["budget"]
@@ -208,6 +223,15 @@ def _print(summary: dict) -> None:
     if "reevaluates" in summary:
         source = summary["reevaluates"]
         print(f"Re-evaluates: {source['source']} ({len(source['pending'])} candidates still to evaluate)")
+    if "file_limits" in summary:
+        print("File limits:")
+        for kind, words in summary["file_limits"].items():
+            print(f"  {kind}: {words}")
+    if "workspace_debugging" in summary:
+        saved = summary["workspace_debugging"]
+        print(f"Workspace debugging: on, {saved['rounds']} rounds saved, {size(saved['bytes'])} in {saved['path']}")
+    for warning in summary.get("warnings", ()):
+        print("Warning:", warning)
     print("Workspace:", summary["workspace"])
     print("Browse:", f"ari serve {shlex.quote(summary['output'])}")
 

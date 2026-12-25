@@ -71,7 +71,7 @@ Six more are optional:
 | --- | --- |
 | `validity` | A function that decides the constraints code can decide exactly. It runs before the reviewer. See [Validity](#validity). |
 | `cases` | Names of the cases: the fixed inputs every candidate is evaluated on. The default is one case named `default`. |
-| `context` | Read-only files for the researcher, by file name under `/context`. A `Path` is copied, a string is written as text, and any other value is saved as JSON. Context is bounded to 256 MiB per file, 512 MiB total and 2,000 regular files; symbolic links, hard-linked files and special files are rejected. |
+| `context` | Read-only files for the researcher, by file name under `/context`. A `Path` is copied, a string is written as text, and any other value is saved as JSON. Its size is bounded by the [file limits](#file-limits), by default 256 MiB per file, 512 MiB total and 2,000 regular files; symbolic links, hard-linked files and special files are rejected. |
 | `environment` | An `ari.Environment`: a Harbor environment definition for the researcher's container, and whether files outside the candidate survive between starts. See [Researcher inputs](#researcher-inputs). |
 | `memory` | An `ari.Memory`: which earlier candidates a researcher sees, preloaded records, and earlier researcher conversations. See [Researcher inputs](#researcher-inputs). |
 | `presenter` | A function `(ResearcherInputs, Start) -> str` that writes the prompt of one start. The default, `ari.present`, is the standard layout. |
@@ -85,7 +85,7 @@ with the Harbor task's grader as the evaluator.
 
 ## Run settings
 
-Run settings are one TOML file, `run.toml`, with seven tables, and two switches
+Run settings are one TOML file, `run.toml`, with nine tables, and two switches
 above them, `reviewer = false` and `baseline = false`:
 
 | Table | Contents |
@@ -95,6 +95,8 @@ above them, `reviewer = false` and `baseline = false`:
 | `[reviewer]` | The Harbor agent that judges each candidate against the task's instructions. Leave it out to use the researcher's agent. |
 | `[review]` | How review goes, when review is on. The keys are listed below. |
 | `[probes]` | How many times a researcher may use each of the task's probes before each submission. See [Probes](#probes). |
+| `[files]` | How large saved and provided files may be. See [File limits](#file-limits). |
+| `[debug]` | `workspace = true` saves each researcher's files at the start and end of its round. Off by default. See [Look at each round](#look-at-each-round). |
 | `[task]` | Values the task reads from `run.settings.task`. `[task.solver]` is the solver: the agent being evaluated, in tasks that evaluate one. |
 | `[sandbox]` | Where containers run, when not on local Docker. See [Sandboxes](#sandboxes). |
 
@@ -178,6 +180,91 @@ Without a number, `run.settings.limits.max_evaluations` is the text
 `"unlimited"`, which `run.starts(...)` accepts as a limit. A task that computes with it, for example to
 size a budget of its own, should use a number from `[task]` instead. `ari extend`
 can go from a number to `"unlimited"`, but not back.
+
+### File limits
+
+ARI bounds the files it hashes, saves and copies. `ari check` prints the limits in
+force. Sizes are in MB (1,000,000 bytes), and any value may be `"unlimited"`:
+
+| `[files]` key | Default | What it bounds | Over the limit |
+| --- | --- | --- | --- |
+| `evidence_file_mb` | 50 | One file an evaluation saves, its trajectory included | The evaluation fails |
+| `evidence_total_mb` | 110 | All files of one evaluation | The evaluation fails |
+| `evidence_files` | 2000 | How many files one evaluation saves | The evaluation fails |
+| `context_file_mb` | 268.4 (256 MiB) | One file agents are given: context, preloaded memory, a Harbor environment, files kept between starts | The run does not open; files kept between starts are not kept |
+| `context_total_mb` | 536.9 (512 MiB) | All files of one such directory | The same |
+| `context_files` | 2000 | How many files one such directory holds | The same |
+| `history_file_mb` | 10 | One evaluation file copied to `/history` that the evaluator did not name | Researchers see it listed, not its content |
+
+```toml
+[files]
+evidence_total_mb = 200    # a panel of 32 trajectories of about 3.5 MB is 112 MB
+```
+
+The evidence limits apply to `context.artifacts` and to `context.private_artifacts`
+separately, and to each evaluation, not to the whole run. ARI can only check them
+when the evaluator returns, after its trials ran, so say in the task what one
+evaluation will save. `ari check` then warns if that would not fit, and so does
+`ari run` before it starts:
+
+```python
+ari.Task(..., expected_evidence=ari.ExpectedEvidence(files=32, file_mb=3.5))
+```
+
+An error names the file or the total, its size, the limit and the key to raise. For a
+failed evaluation it is the candidate's `detail` in `summary.json`, and the run page
+shows it. Researchers see only `FileLimitError`, and a private file's name is left out.
+The summary also has `warnings`, for an evaluation above 80% of the total and for
+each file that was left out of `/history`.
+
+The limits are saved in `plan.json`, so an opened run keeps them. To change them,
+continue in a new directory with [`ari extend`](#extend-a-finished-run); they do not
+affect saved evidence. An evaluation that failed over a limit is run again there, and paid for again.
+In Python, pass `ari.Research(..., files=ari.FileLimits(evidence_total_mb=200))`.
+
+`"unlimited"` suits a run whose task and evaluator you trust: nothing then stops an
+evaluation from filling the disk. These settings do not cover the size of a candidate
+(see [What ARI does not do](#what-ari-does-not-do)), Harbor's own trajectories of
+the researcher and reviewer (50 MB), or the Harbor tasks that `harbor_task_files` and
+`harbor_harness` read (8 MB a file, 100 MB in total). The size of an exported page is an option of
+[`ari view`](#viewer).
+
+### Look at each round
+
+While you debug a new task, save what every researcher had when its round began and
+what it left:
+
+```toml
+[debug]
+workspace = true
+# file_mb = 10      # a larger file is listed, but its content is not saved
+```
+
+The run page then has a section "Workspace by round". Choose a round to list its files,
+open the start or end version of any of them, read the differences, and see
+which `/context` and `/history` files were mounted. A round that failed is saved
+too. One that was interrupted keeps at least how it began.
+
+- A file marked "Named" has its path in one of the agent's tool calls. The others were available.
+  A command such as `cat *` reads files without naming them, so an unmarked file may
+  still have been read.
+- `/workspace` is saved with its contents, and each distinct content only once. `/context` and `/history` are listed by
+  name, size and hash, since the run already holds them. Generated
+  directories such as `.git` and `node_modules` are named and skipped.
+- Files that look like credentials are listed without content or hash: names such as
+  `.env` and `*.pem`, private keys, and any file that holds the value of one of ARI's own
+  environment variables named like a key, token or password. This is a precaution, not a guarantee, so
+  look at a page before you send it.
+- The evaluator's private files are never in the workspace, so they are never saved here.
+  Researchers are never given these records.
+- With a remote sandbox the workspace is copied back when the session ends. If that fails, the end
+  shows the files ARI still had.
+- A list holds at most 5,000 files, the changed ones first, and says how many it leaves out.
+- `ari extend` leaves the source's records with the source.
+
+The records are in `debug/` beside the run's `history/`, and the summary says how much
+space they take. Nothing is written when the setting is off. To try a task without a model, see
+[examples/workspace-debugging](examples/workspace-debugging/README.md).
 
 ### Probes
 
@@ -393,7 +480,7 @@ Two limits rule some of these out:
 | `ari prepare TASK --output DIR` | Builds or resolves the task's Harbor environments and, for a Harbor deliverable task, its grader image, and records them. It also checks that the seed is what the task's image ships. Starts no agent. `run` and `record` do this first themselves. |
 | `ari extract-seed HARBOR_TASK --deliverable PATH --output DIR` | Copies what a Harbor task's image holds at `PATH` into the new directory `DIR`, to use as the seed when importing the task. Builds the image and starts nothing. |
 | `ari serve DIR` | Opens a local, read-only server to browse the results in a web browser. See [Viewer](#viewer). |
-| `ari view DIR --html FILE` | Exports the results as one self-contained HTML page. `FILE` must not exist yet. |
+| `ari view DIR --html FILE [--max-mb N]` | Exports the results as one self-contained HTML page. `FILE` must not exist yet. |
 | `ari inspect DIR` | Prints the results as JSON. |
 | `ari sealed DIR` | Prints the held-out rewards that a [Harbor deliverable task](#improve-a-harbor-tasks-deliverable) recorded privately. |
 | `ari instructions TASK_OR_RUN [--changes] [--rendered]` | Shows how a task's `instruction.md` became the researcher's instructions: one hunk per part of its split, with the source's words as `-` lines, the words used instead as `+` lines, and the reason. `--changes` leaves out the verbatim parts; `--rendered` prints the instructions as the researcher sees them, after any transforms. Given a run directory, it reads what that run's plan recorded. Starts nothing. |
@@ -505,6 +592,7 @@ DIR/
       agent/inputs/          each start's exact prompt and input manifest
       agent/retained/        files exported after each start, when they are kept
       agent/researcher-starts.json   every researcher start, oldest first
+      debug/                 each round's workspace, with `[debug] workspace = true`
   summary.json       the outcome of the last run or record
 ```
 
@@ -898,11 +986,11 @@ and repeat.
 | `completed` | `False` when the measurement did not finish. A graded failure is still `True`, the default. |
 | `trajectory` | Optional path of an ATIF trajectory file inside `context.artifacts`. |
 | `metadata` | Optional JSON data to save with the result. |
-| `artifacts` | Optional paths inside `context.artifacts`: the files or directories researchers are shown, whatever their size. Without it they are shown every file there, except that a file over 10 MB is only listed. The trajectory is always shown. |
+| `artifacts` | Optional paths inside `context.artifacts`: the files or directories researchers are shown, whatever their size. Without it they are shown every file there, except that a file over [`history_file_mb`](#file-limits), 10 MB by default, is only listed. The trajectory is always shown. |
 
 If the evaluator raises, the evaluation is recorded as missing and still counts
 against the evaluation limit. Files in `context.artifacts` are hashed and saved with
-the result.
+the result, within the [file limits](#file-limits).
 
 To run something untrusted, such as the candidate's own code, start a container
 from the evaluator. `run.sandbox` is the run's sandbox, or local Docker without one:
@@ -1663,8 +1751,8 @@ A row has a `condition` when the task names conditions. An evaluation that
 failed, was not run, or returned `completed=False` has null metrics, so it is
 never mistaken for a measured zero. After a retry, the row shows the retry.
 `artifacts` paths are relative to the candidate's directory, and `trajectory`
-names the solver's trajectory when the evaluator returned one. A file over 10 MB
-is listed under `omitted_large_files` instead, unless the evaluator named it in
+names the solver's trajectory when the evaluator returned one. A file over
+[`history_file_mb`](#file-limits), 10 MB by default, is listed under `omitted_large_files` instead, unless the evaluator named it in
 [`Evaluation.artifacts`](#write-an-evaluator).
 
 `layout="archive"` shows ARI's own directories instead, with every review and
@@ -1807,6 +1895,8 @@ changes. Every start saves, under `agent/inputs/<invocation>/`:
 | Written goal, rules, environment notes | Now: `instructions` | The fixed layout and generated "What is measured" facts |
 | Wording and order of the prompt | Now: `presenter` | Recorded per start, kept away from the reviewer |
 | Changing the content the researcher is told | Now: `transforms`, `ari.transforms` | Recorded with the original text |
+| File sizes | Now: `[files]` | Named errors, a warning before the run, recorded limits |
+| Looking at each round's files | Now: `[debug]` | Both versions of the workspace, kept away from agents |
 | Starting files, context | Now: `seed`, `context` | Candidates, baseline and sealed copies |
 | Container, services, resources, network | Now: `environment.harbor` | Harbor's own definition; ARI adds isolation, mounts and submission |
 | Files surviving between starts | Now: `environment.workspace` | Sealed export and restore around the controller-managed candidate |
@@ -1835,15 +1925,16 @@ run that is still going. It uses the first free port from 8710 to 8719, or
 `--port`.
 
 The server only reads. It serves the page, the run's index, the trajectories that
-index lists, each checked against its recorded hash, and the images and audio that
-those trajectories name. Private evidence and other files are not reachable. It listens on `127.0.0.1`, so only this machine can
+index lists, each checked against its recorded hash, the images and audio that
+those trajectories name, and the files of [saved workspaces](#look-at-each-round). Private evidence and other files are not reachable. It listens on `127.0.0.1`, so only this machine can
 open it. For a run on another machine, forward the port, as in
 `ssh -L 8710:127.0.0.1:8710 HOST`. `--host` listens on another address, but there
 is no login, so anyone who can reach that address can read the results.
 
 `ari view --html` writes a page that needs no server, to keep or to send. It holds
 every trajectory in full with its images and audio, so it refuses a run whose
-trajectories exceed 50 MB in total and writes nothing. `ari run` and `ari record` do not export a page.
+trajectories exceed 50 MB in total and writes nothing. `--max-mb 200` or `--max-mb unlimited`
+allows a larger page. `ari run` and `ari record` do not export a page.
 
 `DIR` may be a run directory or a `Research` output. The page charts each metric
 by candidate and opens on the selected one. Each candidate has tabs for its result,

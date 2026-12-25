@@ -11,6 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Callable
 
+from .file_limits import FileLimits
 from .ledger import UNLIMITED
 from .persistence import digest, write_json
 from .source_tree import evaluation_evidence_digest, snapshot
@@ -406,9 +407,10 @@ def _published(named, artifacts: Path) -> list[str]:
 class FunctionEvaluator:
     """Calls the task's evaluator for one evaluation and saves its result with a hash of its artifacts."""
 
-    def __init__(self, function: Callable, schema: MetricSchema):
+    def __init__(self, function: Callable, schema: MetricSchema, files: FileLimits = FileLimits()):
         self.function = function
         self.schema = schema
+        self.files = files
 
     def __call__(self, candidate, task, condition, repeat, contract_hash, result_path):
         source_hash = digest(snapshot(candidate))
@@ -428,7 +430,7 @@ class FunctionEvaluator:
         if value.trajectory is not None:
             # A trajectory outside the artifacts directory is rejected here.
             local = value.trajectory.relative_to(artifacts)
-            trajectory = atif_metadata(value.trajectory)
+            trajectory = atif_metadata(value.trajectory, limits=self.files)
             session_root = next(p for p in candidate.parents if p.parent.name == "sessions")
             trajectory["path"] = "/" + (artifacts / local).relative_to(session_root).as_posix()
         published = None if value.artifacts is None else _published(value.artifacts, artifacts)
@@ -437,9 +439,9 @@ class FunctionEvaluator:
             "completed": value.completed,
             "candidate_hash": source_hash,
             "metadata": value.metadata,
-            "artifacts_sha256": evaluation_evidence_digest(artifacts, cells=1),
+            "artifacts_sha256": evaluation_evidence_digest(artifacts, limits=self.files),
             "private_artifacts_sha256": evaluation_evidence_digest(
-                private_artifacts, cells=1),
+                private_artifacts, limits=self.files, private=True),
         }
         if published is not None:
             result["published_artifacts"] = published
