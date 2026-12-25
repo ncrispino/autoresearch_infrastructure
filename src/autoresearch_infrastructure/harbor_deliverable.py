@@ -42,6 +42,7 @@ from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 from .api import Evaluation, Metric, MetricSchema
+from .file_limits import NO_LIMITS, FileLimits
 from .persistence import digest, write_json
 from .sandbox import SandboxTimeout
 from .source_tree import IGNORED_DIRS, IGNORED_FILES, snapshot, task_context_digest
@@ -179,7 +180,8 @@ class HarborGraderEvaluator:
                  capabilities="docker-default", network: bool = False, feedback_log: bool = False,
                  feedback_artifacts: bool = False, seed: Path | None = None,
                  task_image: str | None = None, grader_image: str | None = None,
-                 timeout: float | None = None, cpus: float | None = None, sandbox=None):
+                 timeout: float | None = None, cpus: float | None = None, sandbox=None,
+                 files: FileLimits = FileLimits()):
         self.sandbox = sandbox
         self.task = Path(task).resolve()
         manifest = self.task / "task.toml"
@@ -256,9 +258,9 @@ class HarborGraderEvaluator:
         self._swept, self._sweep_lock = False, threading.Lock()
         self.definition = digest({
             "task.toml": manifest.read_text(encoding="utf-8"),
-            "tests": task_context_digest(self.task / "tests") if (self.task / "tests").is_dir() else None,
+            "tests": task_context_digest(self.task / "tests", files) if (self.task / "tests").is_dir() else None,
             "grader": self.grader,
-            "context": task_context_digest(self.context) if self.context else None,
+            "context": task_context_digest(self.context, files) if self.context else None,
             "prebuilt": self.prebuilt,
         })
 
@@ -314,7 +316,7 @@ class HarborGraderEvaluator:
                                  "load it again (docker load) or use a fresh output")
             return saved["image"]
         if self.sandbox is not None:
-            image, built = self.prebuilt or self.grader or "context:" + task_context_digest(self.context), False
+            image, built = self.prebuilt or self.grader or "context:" + task_context_digest(self.context, NO_LIMITS), False
         else:
             image, built = _resolve(self.prebuilt, None) if self.prebuilt else _resolve(self.grader, self.context)
         write_json(self.record, {"definition": self.definition, "image": image, "built": built})
@@ -373,7 +375,7 @@ class HarborGraderEvaluator:
             pinned, context = (self.task_image, None) if self.task_image is not None else (
                 _main_image(self.task, self.environment) if self.separate_grader else
                 (self.prebuilt or self.grader, self.context))
-            main = pinned or "context:" + task_context_digest(context)
+            main = pinned or "context:" + task_context_digest(context, NO_LIMITS)
         elif self.task_image is not None:
             main = self.task_image
         elif self.separate_grader:
@@ -743,7 +745,7 @@ def researcher_environment(task: Path, destination: Path, *, private=(), image: 
         if not destination.exists():
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copytree(staged, destination)
-        elif task_context_digest(destination) != task_context_digest(staged):
+        elif task_context_digest(destination, NO_LIMITS) != task_context_digest(staged, NO_LIMITS):
             raise ValueError("The Harbor task's environment changed; use a fresh output")
     return destination
 

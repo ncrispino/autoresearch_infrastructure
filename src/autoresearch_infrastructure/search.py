@@ -12,10 +12,12 @@ from string import Template
 from uuid import uuid4
 
 from .coding_agent import native_agent_cost
+from .file_limits import NO_LIMITS
 from .persistence import sha256_file, write_json
 from .probes import ProbeError
 from .research import SEED, DuplicateCandidateError
 from .source_tree import snapshot, task_context_digest
+from .workspace_debug import Debug, WorkspaceRound
 
 RESEARCHER_PROTOCOL = Template(Path(__file__).with_name("researcher-protocol.md").read_text())
 
@@ -285,7 +287,7 @@ def reset_candidate(research, parent_id: str) -> None:
 def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledger, context: Path,
             history: Path | None = None, record: dict | None = None, retain: bool | None = None,
             submissions: int | None = 1, advance=None, candidate: str = CANDIDATE,
-            refresh=None, probes=None) -> dict:
+            refresh=None, probes=None, debug: Debug | None = None) -> dict:
     """Start one researcher on a copy of ``parent_id`` and report what it did.
 
     The start is charged to ``ledger`` before the agent runs and is never
@@ -302,6 +304,7 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
     one, ``advance()`` is called after each recording; see ``SubmissionRecorder``.
     ``candidate`` is the container path the researcher edits, named in replies.
     ``probes`` is an ``ari.Probes`` whose probes the session may run.
+    ``debug`` is an ``ari.Debug``; with ``workspace=True`` the workspace is saved before and after the session.
     ``retain`` makes what survives a start explicit. ``None`` leaves files
     outside the candidate as they are. ``True`` clears the workspace, restores
     the files the previous start exported, and after this start exports the
@@ -322,7 +325,12 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
                            parent_id=parent_id, repeats=repeats, preloaded=None, view=own_view)
     recorder = SubmissionRecorder(research, parent_id, repeats, limit=submissions, advance=advance,
                                   candidate=candidate, refresh=refresh, probes=probes)
-    status, error, settled = "failed", None, False
+    status, error, settled = "interrupted", None, False
+    # A task with no context files gets no /context, so the file table lists only what exists.
+    readonly = {**({context: "/context"} if any(Path(context).iterdir()) else {}), history: "/history"}
+    captured = None if debug is None or not debug.workspace else WorkspaceRound(
+        research, debug, invocation=invocation, number=len(researcher_starts(research)) + 1, parent_id=parent_id,
+        readonly=readonly, candidate=candidate)
     described = {
         **(record or {}),
         "parent_id": parent_id,
@@ -342,32 +350,39 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
         (inputs / "prompt.md").write_text(prompt, encoding="utf-8")
         described["restored"] = restored
         write_json(inputs / "inputs.json", described)  # saved before the agent runs, completed after
+        if captured is not None:
+            captured.begin()
         try:
             agent.run(
                 prompt,
                 workspace=research.root / "workspace",
                 evidence=evidence,
-                # A task with no context files gets no /context, so the file table lists only what exists.
-                readonly={**({context: "/context"} if any(Path(context).iterdir()) else {}),
-                          history: "/history"},
+                readonly=readonly,
                 recorder=recorder,
                 jobs_root=research.output / "harbor-jobs",
             )
             status = "completed"
         except Exception as exc:
+            status = "failed"
             error = f"{type(exc).__name__}: {exc}"
             write_json(evidence / "failure.json", {"type": type(exc).__name__, "message": str(exc)})
         settled = True
     finally:
-        if own_view is not None:
-            memory.discard(own_view)
-        # An interrupted start has no final cost, so it is recorded as unknown.
-        cost = native_agent_cost(evidence) if settled else None
-        ledger.finish(key, status=status, cost_usd=cost)
-        _index_trajectory(research, evidence)
-        _log_start(research, invocation, evidence, status, _export(research, invocation) if retain else None)
-        if inputs.is_dir():
-            write_json(inputs / "inputs.json", {**described, "submissions": recorder.submissions})
+        try:
+            if captured is not None:
+                captured.finish(status, evidence / "trajectory.json")
+        finally:  # stopping the capture must not lose the start's accounting
+            if status == "interrupted":
+                status = "failed"
+            if own_view is not None:
+                memory.discard(own_view)
+            # An interrupted start has no final cost, so it is recorded as unknown.
+            cost = native_agent_cost(evidence) if settled else None
+            ledger.finish(key, status=status, cost_usd=cost)
+            _index_trajectory(research, evidence)
+            _log_start(research, invocation, evidence, status, _export(research, invocation) if retain else None)
+            if inputs.is_dir():
+                write_json(inputs / "inputs.json", {**described, "submissions": recorder.submissions})
     return {"status": status, "submitted": recorder.attempts > 0, "error": error, "evidence": str(evidence),
             "candidates": [entry["candidate_id"] for entry in recorder.submissions]}
 
@@ -419,7 +434,7 @@ def _export(research, invocation: str) -> dict:
             (target / relative).mkdir(parents=True, exist_ok=True)
             shutil.copyfile(path, target / relative / name)
     try:
-        sealed = task_context_digest(target)
+        sealed = task_context_digest(target, research.files)
     except ValueError as exc:
         shutil.rmtree(target)
         return {"path": None, "sha256": None, "dropped": dropped, "error": str(exc)}
@@ -433,7 +448,7 @@ def _restore(research) -> dict | None:
     if exported is None:
         return None
     source = research.root / exported["path"]
-    if task_context_digest(source) != exported["sha256"]:
+    if task_context_digest(source, NO_LIMITS) != exported["sha256"]:
         raise ValueError(f"Retained workspace files changed after they were exported: {source}")
     shutil.copytree(source, research.root / "workspace", dirs_exist_ok=True)
     return {"path": exported["path"], "sha256": exported["sha256"]}

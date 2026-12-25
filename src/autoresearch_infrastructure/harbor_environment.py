@@ -34,6 +34,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from .file_limits import NO_LIMITS, FileLimits
 from .persistence import digest, write_json
 from .source_tree import task_context_digest
 
@@ -66,7 +67,7 @@ class HarborEnvironment:
     def identity(self) -> str:
         """The definition: its settings, its agent network policy and every file in ``environment/``."""
         return digest({"config": self.config,
-                       "files": task_context_digest(self.files) if self.files else None,
+                       "files": task_context_digest(self.files, NO_LIMITS) if self.files else None,
                        **({"agent_network": self.agent_network} if self.agent_network else {})})
 
     @property
@@ -90,7 +91,7 @@ class HarborEnvironment:
         return prepared
 
 
-def load(directory: Path) -> HarborEnvironment:
+def load(directory: Path, limits: FileLimits = FileLimits()) -> HarborEnvironment:
     """Read and check a Harbor task directory's environment. Starts nothing."""
     from harbor.models.task.config import EnvironmentConfig
 
@@ -127,7 +128,7 @@ def load(directory: Path) -> HarborEnvironment:
     compose = files / "docker-compose.yaml"
     if compose.is_file():
         _check_compose(compose)
-    task_context_digest(files)  # bounded, regular files only
+    task_context_digest(files, limits)  # bounded, regular files only
     return HarborEnvironment(config, files, agent_network=agent_network)
 
 

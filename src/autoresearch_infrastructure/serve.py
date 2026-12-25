@@ -1,7 +1,8 @@
 """``ari serve``: browse a run in place, over loopback and read-only.
 
-The server has four routes: the page, the index of the run, one trajectory by its
-hash, and an image or audio file that a trajectory names. A trajectory is served
+The server has five routes: the page, the index of the run, one trajectory by its
+hash, an image or audio file that a trajectory names, and one file of a workspace
+that debugging saved, by its hash. A trajectory is served
 only if the index lists it, and only after its bytes are checked against the
 recorded hash. A media file is served only if that trajectory names it, it was saved
 beside the trajectory, and its content is an image or audio. Private evidence and
@@ -21,10 +22,19 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from .traces import atif_media_names
-from .viewer import _trajectory_bytes, _trajectory_media, _trajectory_references, build_index, dashboard_html
+from .viewer import (
+    _trajectory_bytes,
+    _trajectory_media,
+    _trajectory_references,
+    _workspace_content,
+    _workspace_files,
+    build_index,
+    dashboard_html,
+)
 
 DEFAULT_PORTS = range(8710, 8720)
 _TRAJECTORY = re.compile(r"/api/research/trajectories/([0-9a-f]{64})(/media)?")
+_WORKSPACE = re.compile(r"/api/research/workspace/([0-9a-f]{64})")
 _HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
@@ -56,8 +66,9 @@ class RunServer(ThreadingHTTPServer):
         """The current state of the run, which may still be going. Reads no trajectory."""
         data = build_index(self.output, partial_evidence=self.partial_evidence, read_trajectories=False)
         listed = {value["sha256"]: value for value in _trajectory_references(data).values()}
+        workspace = _workspace_files(data, self.output.resolve())
         with self._lock:
-            self._listed = listed
+            self._listed, self._workspace = listed, workspace
         return data
 
     def trajectory(self, sha256: str) -> bytes | None:
@@ -65,6 +76,12 @@ class RunServer(ThreadingHTTPServer):
         with self._lock:
             metadata = self._listed.get(sha256)
         return None if metadata is None else _trajectory_bytes(metadata, self.output)
+
+    def workspace(self, sha256: str) -> bytes | None:
+        """One file of a saved workspace, verified, or None when the index does not list it."""
+        with self._lock:
+            path, _ = self._workspace.get(sha256, (None, 0))
+        return None if path is None else json.dumps(_workspace_content(path, sha256)).encode()
 
     def media(self, sha256: str, name: str) -> tuple[str, bytes] | None:
         """An image or audio file that a listed trajectory names, or None."""
@@ -93,8 +110,10 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, dashboard_html().encode(), "text/html; charset=utf-8")
             if path == "/api/research":
                 return self._send(200, json.dumps(self.server.index()).encode(), "application/json")
-            match = _TRAJECTORY.fullmatch(path)
-            if match and match[2]:
+            match, saved = _TRAJECTORY.fullmatch(path), _WORKSPACE.fullmatch(path)
+            if saved:
+                kind, body = "application/json", self.server.workspace(saved[1])
+            elif match and match[2]:
                 kind, body = self.server.media(match[1], parse_qs(query).get("path", [""])[0]) or (None, None)
             else:
                 kind, body = "application/json", self.server.trajectory(match[1]) if match else None

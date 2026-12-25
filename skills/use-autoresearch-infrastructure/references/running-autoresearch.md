@@ -13,7 +13,7 @@ Copy the run settings of the closest example:
 [sum-instructions/run.toml](../../../examples/sum-instructions/run.toml) and
 [sum-harness/run.toml](../../../examples/sum-harness/run.toml) (with a solver).
 
-Run settings have four tables:
+Run settings have these tables:
 
 | Table | Holds |
 | --- | --- |
@@ -21,6 +21,8 @@ Run settings have four tables:
 | `[researcher]` | The agent that proposes candidates. Leave it out to propose them yourself with `ari record`. |
 | `[reviewer]` | The agent that judges each candidate against the task's instructions |
 | `[probes]` | How often a researcher may use each of the task's probes before each submission |
+| `[files]` | How large saved and provided files may be; see the [file-budget checklist](workspace.md#file-budget-checklist) |
+| `[debug]` | `workspace = true` saves each researcher's files at the start and end of its round |
 | `[task]` | Values the task reads, such as the solver in `[task.solver]` |
 | `[sandbox]` | Where containers run instead of local Docker, such as `type = "modal"` |
 

@@ -9,6 +9,7 @@ import os
 import stat
 from pathlib import Path
 
+from .file_limits import FileLimits, check_tree, size
 from .persistence import digest
 
 IGNORED_DIRS = frozenset(
@@ -54,10 +55,6 @@ IGNORED_FILES = frozenset(
         "yarn-debug.log*",
     }
 )
-
-TASK_CONTEXT_MAX_FILE_BYTES = 256 * 1024 * 1024
-TASK_CONTEXT_MAX_TOTAL_BYTES = 512 * 1024 * 1024
-TASK_CONTEXT_MAX_FILES = 2_000
 
 
 def python_tree_hash(root: Path) -> str:
@@ -115,7 +112,8 @@ def snapshot(
                 raise ValueError(f"Links and special files are forbidden: {relative}")
             total += info.st_size
             if info.st_size > max_file_bytes or total > max_total_bytes or len(result) >= max_files:
-                raise ValueError("Source tree exceeds snapshot limits")
+                raise ValueError("Source tree exceeds snapshot limits: " + _over(
+                    relative, info.st_size, total, max_file_bytes, max_total_bytes, max_files))
             try:
                 result[relative] = path.read_text(encoding="utf-8")
             except UnicodeDecodeError as exc:
@@ -155,7 +153,8 @@ def evidence_snapshot(
                 raise ValueError(f"Links and special files are forbidden: {relative}")
             total += info.st_size
             if info.st_size > max_file_bytes or total > max_total_bytes or len(result) >= max_files:
-                raise ValueError("Evidence tree exceeds snapshot limits")
+                raise ValueError("Evidence tree exceeds snapshot limits: " + _over(
+                    relative, info.st_size, total, max_file_bytes, max_total_bytes, max_files))
             try:
                 result[relative] = path.read_text(encoding="utf-8")
             except UnicodeDecodeError as exc:
@@ -163,67 +162,72 @@ def evidence_snapshot(
     return result
 
 
+def _over(name: str, count: int, total: int, max_file_bytes: int, max_total_bytes: int, max_files: int) -> str:
+    if count > max_file_bytes:
+        return f"{name} is {size(count)}, and one file may be {size(max_file_bytes)}"
+    if total > max_total_bytes:
+        return f"the files up to {name} come to {size(total)}, and all may be {size(max_total_bytes)}"
+    return f"there are more than {max_files:,} files"
+
+
 def evidence_digest(
     root: Path,
     *,
-    max_file_bytes: int = 8_000_000,
-    max_total_bytes: int = 20_000_000,
-    max_files: int = 2_000,
+    max_file_bytes: float = 8_000_000,
+    max_total_bytes: float = 20_000_000,
+    max_files: float = 2_000,
+    setting: str | None = None,
+    named: bool = True,
+    label: str | None = None,
 ) -> str:
-    """Hash every bounded regular evidence file, including binary runtime artifacts."""
+    """Hash every bounded regular evidence file, including binary runtime artifacts.
+
+    ``setting`` names the ``[files]`` limits to raise in an error, when the settings hold them.
+    ``named=False`` keeps file names out of the error.
+    """
     if root.is_symlink() or not root.is_dir():
         raise ValueError(f"Evidence tree must be a regular directory: {root}")
-    manifest: dict[str, dict[str, int | str]] = {}
-    total = 0
+    found: list[tuple[str, int]] = []
     for current_value, dirs, files in os.walk(root, topdown=True, followlinks=False):
         current = Path(current_value)
         for name in sorted(dirs):
             path = current / name
             relative = path.relative_to(root).as_posix()
             if not stat.S_ISDIR(path.lstat().st_mode):
-                raise ValueError(f"Links and special files are forbidden: {relative}")
+                raise ValueError(f"Links and special files are forbidden: {relative if named else 'a private file'}")
         dirs[:] = sorted(dirs)
         for name in sorted(files):
             path = current / name
             relative = path.relative_to(root).as_posix()
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
-                raise ValueError(f"Links and special files are forbidden: {relative}")
-            total += info.st_size
-            if info.st_size > max_file_bytes or total > max_total_bytes or len(manifest) >= max_files:
-                raise ValueError("Evidence tree exceeds digest limits")
-            file_hash = hashlib.sha256()
-            read = 0
-            with path.open("rb") as stream:
-                while chunk := stream.read(1_048_576):
-                    read += len(chunk)
-                    file_hash.update(chunk)
-            if read != info.st_size:
-                raise ValueError(f"Evidence file changed while hashing: {relative}")
-            manifest[relative] = {"bytes": read, "sha256": file_hash.hexdigest()}
+                raise ValueError(f"Links and special files are forbidden: {relative if named else 'a private file'}")
+            found.append((relative, info.st_size))
+    # Every size is known before any file is read, so the error can give the whole total.
+    check_tree(found, root, max_file_bytes=max_file_bytes, max_total_bytes=max_total_bytes, max_files=max_files,
+               setting=setting, named=named, label=label)
+    manifest: dict[str, dict[str, int | str]] = {}
+    for relative, expected in found:
+        file_hash = hashlib.sha256()
+        read = 0
+        with (root / relative).open("rb") as stream:
+            while chunk := stream.read(1_048_576):
+                read += len(chunk)
+                file_hash.update(chunk)
+        if read != expected:
+            raise ValueError(f"Evidence file changed while hashing: {relative if named else 'a private file'}")
+        manifest[relative] = {"bytes": read, "sha256": file_hash.hexdigest()}
     return digest(manifest)
 
 
-def evaluation_evidence_digest(root: Path, *, cells: int) -> str:
-    """Seal bounded solver evidence, including allowed ATIF and media per cell."""
-    if type(cells) is not int or cells < 1:
-        raise ValueError("Evaluation evidence requires a positive cell count")
-    return evidence_digest(
-        root,
-        max_file_bytes=50_000_000,
-        max_total_bytes=110_000_000 * cells,
-        max_files=2_000 * cells,
-    )
+def evaluation_evidence_digest(root: Path, *, limits: FileLimits = FileLimits(), private: bool = False) -> str:
+    """Seal what one evaluation saved, including allowed ATIF and media. Errors never name a private file."""
+    return evidence_digest(root, **limits.tree("evidence"), named=not private)
 
 
-def task_context_digest(root: Path) -> str:
-    """Seal larger read-only task context under one fixed, bounded policy."""
-    return evidence_digest(
-        root,
-        max_file_bytes=TASK_CONTEXT_MAX_FILE_BYTES,
-        max_total_bytes=TASK_CONTEXT_MAX_TOTAL_BYTES,
-        max_files=TASK_CONTEXT_MAX_FILES,
-    )
+def task_context_digest(root: Path, limits: FileLimits = FileLimits(), *, label: str | None = None) -> str:
+    """Seal the larger read-only files that agents are given. ``label`` names the tree in an error."""
+    return evidence_digest(root, **limits.tree("context"), label=label)
 
 
 def materialize(root: Path, payload: dict[str, str]) -> None:

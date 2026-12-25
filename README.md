@@ -289,6 +289,7 @@ Each directory is self-contained: copy one to start your own task.
 | --- | --- | --- | --- |
 | [Curve fitting](examples/curve-fitting/README.md) | Polynomial coefficients, the deliverable of a Harbor task | The task's grader: error on fixed points, with a plot | Optional researcher and reviewer |
 | [Packing](examples/packing/task.py) | Which items to pack | A Python function: value under a weight limit | None; a scripted demo |
+| [Workspace debugging](examples/workspace-debugging/README.md) | Keywords that label messages | A Python function: accuracy, with a trace per message | None; two scripted researcher rounds to look at |
 | [Threshold deliverable](examples/threshold-deliverable/README.md) | The deliverable of a Harbor task | The task's grader, with a feedback split and a sealed split | Optional researcher and reviewer |
 | [Sum instructions](examples/sum-instructions/README.md) | The instructions of a Harbor task | The task's grader, with a fixed solver | Researcher, reviewer and solver |
 | [Sum harness](examples/sum-harness/README.md) | The program and prompt that drive a solver | The grader of a fixed Harbor task | Researcher, reviewer and solver |

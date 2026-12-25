@@ -313,11 +313,47 @@
     .attempts details { margin: 0; border-bottom: 1px solid var(--line); }
     .attempts summary { padding: .5rem .25rem; font-size: 13px; overflow-wrap: anywhere; }
     .attempts summary:hover { background: var(--panel); }
+    .workspace-panes { display: grid; grid-template-columns: minmax(17rem, 5fr) minmax(0, 8fr); gap: 1.5rem; margin-top: 1rem; align-items: start; }
+    .workspace-panes .section-head h3 { margin: 0 auto 0 0; }
+    .workspace-panes .section-head label { flex: none; }
+    .workspace-tree { max-height: 70vh; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); padding: .35rem; }
+    .workspace-tree > p { margin: .4rem .5rem; }
+    .tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+    .tree details { margin: 0; }
+    .tree-row {
+      display: flex; align-items: center; gap: .6rem; width: 100%; border: 0; border-radius: 4px; background: none; text-align: left;
+      padding: .22rem .5rem .22rem calc(.5rem + var(--depth) * 1.1rem); font-size: 13px; font-weight: 400; line-height: 1.45;
+    }
+    .tree button.tree-row { padding-left: calc(1.55rem + var(--depth) * 1.1rem); }  /* lines up with folder names */
+    .tree-row:hover { background: var(--panel); }
+    .tree-row[aria-current] { background: var(--accent-tint); font-weight: 500; }
+    .tree-row::before { margin: 0 .05rem 0 .1rem !important; }
+    .tree-name { flex: 1; min-width: 5rem; overflow-wrap: anywhere; }
+    summary .tree-name { font-weight: 500; }
+    .tree-tag { flex: none; font-size: 11.5px; color: var(--muted); }
+    .tree-tag.added { color: var(--valid); } .tree-tag.removed { color: var(--invalid); }
+    .tree-changed, .tree-inside { color: var(--warn); }
+    .tree details[open] > summary .tree-inside { display: none; }  /* its files then say so */
+    .tree-deleted .tree-name { text-decoration: line-through; color: var(--muted); }
+    .tree-size { flex: none; min-width: 4rem; text-align: right; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .workspace-file { min-width: 0; }
+    .workspace-file h4 { margin: 0; overflow-wrap: anywhere; font-size: 14px; }
+    .workspace-file > p { margin: .35rem 0 .75rem; }
+    .workspace-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .workspace-head button { flex: none; }
+    .only-file > summary { display: none; } .only-file .diff { border-top: 0; }
+    #workspace-rounds .diff .path { display: none; }  /* its lines name a parent and a candidate */
+    .workspace-sides { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .75rem; }
+    .workspace-sides button[aria-pressed="true"] { border-color: var(--ink); font-weight: 600; }
     @media (max-width: 1000px) {
       .best { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
       .best > div:last-child { grid-column: 1 / -1; padding: 1rem 0; border: 0; border-top: 1px solid var(--line); }
       .best .facts.rows { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: .45rem 2.5rem; }
       #progress, .why { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 800px) {
+      .workspace-panes { grid-template-columns: minmax(0, 1fr); }
+      .workspace-tree { max-height: 55vh; }
     }
     @media (max-width: 700px) {
       body { padding: 1rem 1rem 4rem; }
@@ -1643,6 +1679,168 @@
         el("summary", `Show ${plural(rows.length - 8, "more session")}`), ...rows.slice(8)));
       target.append(section);
     }
+    const fileSize = n => n == null ? "—" : n < 1000 ? n + " bytes" : n < 1e5 ? (n / 1e3).toFixed(1) + " KB" : (n / 1e6).toFixed(1) + " MB";
+    async function workspaceFile(entry) {
+      if (entry.not_saved) return "Not saved: " + entry.not_saved + ".";
+      let saved = embedded?.workspace_files?.[entry.sha256];
+      if (!saved && embedded) return "This file is not in the exported page, usually because of its size. Open the run with ari serve to read it.";
+      if (!saved) {
+        const reply = await fetch("/api/research/workspace/" + entry.sha256);
+        saved = await reply.json();
+        if (!reply.ok) throw Error(saved.error || "HTTP " + reply.status);
+      }
+      if (saved.error) return "This file could not be read: " + saved.error + ".";
+      return saved.text === null ? "Not text, so it is not shown." : saved.text === "" ? "This file is empty."
+        : textBlock(saved.text);
+    }
+    // Files by folder, from absolute paths. A folder that only holds one folder shares its line.
+    function fileTree(files, roots) {
+      const folder = path => ({ path, folders: new Map(), files: [], count: 0, changed: 0 });
+      const top = folder("");
+      const enter = (parts, file) => parts.reduce((at, part) => {
+        if (!at.folders.has(part)) at.folders.set(part, folder(at.path + "/" + part));
+        const next = at.folders.get(part);
+        if (file) { next.count++; if (file.change) next.changed++; }
+        return next;
+      }, top);
+      for (const path of roots) enter(path.split("/").filter(Boolean));
+      for (const file of files) {
+        const parts = file.path.split("/").filter(Boolean), name = parts.pop() + (file.path.endsWith("/") ? "/" : "");
+        enter(parts, file).files.push({ name, file });
+      }
+      return top;
+    }
+    function treeView(files, mounts, open, current) {
+      const roots = mounts.map(mount => mount.path), byName = (a, b) => a.localeCompare(b, undefined, { numeric: true });
+      const folderRow = (name, node, depth) => {
+        while (!node.files.length && node.folders.size === 1 && !roots.includes(node.path)
+            && !roots.includes([...node.folders.values()][0].path)) {
+          const [[inner, next]] = node.folders; name += "/" + inner; node = next;
+        }
+        const readonly = roots.some(root => node.path === root || node.path.startsWith(root + "/"));
+        const summary = build("summary", "tree-row", build("span", "tree-name", name),
+          roots.includes(node.path) && build("span", "tree-tag", "read-only"),
+          node.changed > 0 && build("span", "tree-tag tree-inside", node.changed + " changed"),
+          build("span", "tree-size", plural(node.count, "file")));
+        const list = el("ul"), box = build("details", "", summary, list);
+        summary.style.setProperty("--depth", depth);
+        const fill = () => { if (box.open && !list.childNodes.length) list.append(...rows(node, depth + 1)); };
+        // Large read-only folders, such as the history, start closed.
+        box.open = node.count <= 20 || !readonly && node.changed > 0;
+        fill(); box.ontoggle = fill;
+        return build("li", "", box);
+      };
+      const fileRow = ({ name, file }, depth) => {
+        const button = build("button", "tree-row", build("span", "tree-name", name),
+          file.named && build("span", "tree-tag", "named"),
+          file.change && build("span", "tree-tag " + ({ added: "added", deleted: "removed" }[file.change] || "tree-changed"), file.change),
+          build("span", "tree-size", fileSize((file.end || file.start || file).bytes)));
+        button.type = "button"; button.title = file.path; button.style.setProperty("--depth", depth);
+        if (file.change === "deleted") button.classList.add("tree-deleted");
+        if (file.path === current()) button.setAttribute("aria-current", "true");
+        button.onclick = () => open(file, button);
+        return build("li", "", button);
+      };
+      const rows = (node, depth) => [
+        // The agent's own directories come before the read-only ones.
+        ...[...node.folders].sort(([a, x], [b, y]) => roots.includes(x.path) - roots.includes(y.path) || byName(a, b)).map(([name, next]) => folderRow(depth ? name : "/" + name, next, depth)),
+        ...node.files.sort((a, b) => byName(a.name, b.name)).map(entry => fileRow(entry, depth))];
+      return build("ul", "tree", ...rows(fileTree(files, files.length ? roots.filter(root =>
+        files.some(file => file.path.startsWith(root + "/"))) : []), 0));
+    }
+    // Saved only when a run was debugged: each researcher's files when its round began and ended.
+    function workspaceRounds(s, target) {
+      if (!s.workspaces?.length) return;
+      const section = el("section"), chooser = el("select"), body = el("div");
+      section.id = "workspace-rounds"; chooser.id = "workspace-round";
+      s.workspaces.forEach((w, i) => {
+        const o = el("option", `Round ${w.round} · ${words(w.status)}`); o.value = i; chooser.append(o);
+      });
+      const show = () => {
+        const w = s.workspaces[chooser.value], count = kind => w.files.filter(f => f.change === kind).length;
+        const all = [...w.files, ...w.mounts.flatMap(mount => mount.files.map(f => ({ ...f, readonly: true })))];
+        const patches = new Map(!w.diff_patch ? [] : diffFiles(w.diff_patch).map(file =>
+          [file.name, file.lines.map(line => line.text + (line.end || "")).join("")]));
+        const reader = build("div", "workspace-file"), filter = el("select"), list = build("div", "workspace-tree");
+        let selected = null;
+        filter.id = "workspace-filter";
+        for (const [value, text] of [["all", "All files"], ["changed", "Changed files"], ["named", "Named in a tool call"]]) {
+          const o = el("option", text); o.value = value; filter.append(o);
+        }
+        const mark = button => {
+          list.querySelectorAll("[aria-current]").forEach(b => b.removeAttribute("aria-current"));
+          button?.setAttribute("aria-current", "true");
+        };
+        const overview = () => {
+          selected = null; mark();
+          reader.replaceChildren(...[
+            el("h4", "Changes in this round"),
+            ...(!w.ended ? [build("p", "muted", "The end of this round was not saved, so its changes are not known.")]
+              : w.diff_patch ? diffView(w.diff_patch)
+              : w.without_diff.length ? [] : [build("p", "muted", "Nothing changed in the workspace.")]),
+            w.without_diff.length > 0 && build("p", "note", "Changed, but not shown as a diff: " + w.without_diff.join(", ")),
+            build("p", "note", "Choose a file in the tree to read it."),
+          ].filter(Boolean));
+        };
+        const open = (file, row) => {
+          selected = file.path; mark(row);
+          const text = el("div"), patch = !file.readonly && patches.get(file.path);
+          const views = file.readonly ? [] : [
+            patch && ["Changes", () => {
+              const [counts, diff] = diffView(patch); diff.open = true; diff.classList.add("only-file");  // named above
+              return [counts, diff];
+            }],
+            ...[["At the start", file.start], ["At the end", file.end]].filter(([, entry]) => entry)
+              .map(([name, entry]) => [name + " · " + fileSize(entry.bytes), async () => [await workspaceFile(entry)]]),
+          ].filter(Boolean);
+          let latest;
+          const buttons = views.map(([name, load]) => {
+            const button = build("button", "", name);
+            button.onclick = async () => {
+              latest = button;
+              buttons.forEach(b => b.setAttribute("aria-pressed", String(b === button)));
+              let shown;
+              try { shown = await load(); } catch (error) { shown = ["This file could not be read: " + error.message]; }
+              if (latest === button) text.replaceChildren(...shown);  // a slower earlier choice must not replace it
+            };
+            return button;
+          });
+          const back = build("button", "quiet", "Show all changes"); back.onclick = overview;
+          const facts = [file.readonly && "Read-only", file.readonly && fileSize(file.bytes),
+            w.ended ? file.change ? sentence(file.change) : "Unchanged" : "Changes not known",
+            w.named_known && (file.named ? "Named in a tool call" : "Not named in a tool call")].filter(Boolean);
+          if (file.readonly) text.append(build("p", "note", "Only the name, size and hash of a read-only file are saved, not its content."
+            + (file.sha256 ? " SHA-256: " + file.sha256 : "")));
+          reader.replaceChildren(build("div", "workspace-head", el("h4", file.path), back),
+            build("p", "muted", facts.join(" · ")), build("div", "workspace-sides", ...buttons), text);
+          buttons[0]?.click();
+          if (reader.getBoundingClientRect().top > innerHeight * .6) reader.scrollIntoView({ block: "start" });
+        };
+        const fill = () => {
+          const kept = all.filter(f => filter.value === "all" || (filter.value === "named" ? f.named : f.change));
+          list.replaceChildren(kept.length ? treeView(kept, w.mounts, open, () => selected) : build("p", "muted", "No such files."));
+        };
+        filter.onchange = fill; fill(); overview();
+        body.replaceChildren(...[
+          build("p", "muted", `Started from ${parentName(s, w.parent_id)} · ` + (w.ended
+            ? `${count("added")} added, ${count("changed")} changed, ${count("deleted")} deleted, ${w.files.filter(f => !f.change).length} unchanged`
+            : "the end was not saved") + ` · ${fileSize(w.stored_bytes)} newly stored`),
+          ...(w.errors || []).map(error => build("p", "note", "Part of this round was not saved: " + error)),
+          build("div", "workspace-panes",
+            build("div", "", build("div", "section-head", el("h3", "Files"), build("label", "", "Show", filter)), list), reader),
+          build("p", "note", w.named_known ? "“Named” means a tool call of the agent contains the file's path. A command such as "
+            + "cat * reads files without naming them, so a file that is not named was available and may still have been read."
+            : "No trajectory was saved, so the files that the agent's tool calls name are not known."),
+          w.skipped.length > 0 && build("p", "note", "Not saved, as generated directories: " + w.skipped.join(", ")),
+          ...[{ path: "the workspace", unlisted: w.unlisted }, ...w.mounts].filter(tree => tree.unlisted > 0)
+            .map(tree => build("p", "note", `${plural(tree.unlisted, "more file")} in ${tree.path} not listed.`)),
+        ].filter(Boolean));
+      };
+      chooser.onchange = show; show();
+      section.append(build("div", "section-head", build("h2", "", "Workspace by round ", build("span", "count", String(s.workspaces.length))),
+        build("label", "", "Round", chooser)), body);
+      target.append(section);
+    }
     function agentTraces(s, c, index) {
       const section = el("section"); section.id = "agent-traces";
       const sessions = sessionsOf(s);
@@ -1885,7 +2083,7 @@
         completionLabel(s), "Attempts", traced && "Trace"].filter(Boolean);
       const wrap = build("div", "", table(heads, e.cells.map(cell => {
         const [key, mark] = { completed: ["", "✓"], failed: ["invalid", "✕"] }[cell.status] || ["unreviewed", "○"];
-        const problem = cell.status !== "completed" && cell.trial_starts.at(-1)?.error, metrics = cell.result?.metrics;
+        const last = cell.trial_starts.at(-1), problem = cell.status !== "completed" && (last?.detail || last?.error), metrics = cell.result?.metrics;
         const sha = traceOf(cell)?.sha256, view = sha && build("button", "linkish", "View trace");
         if (view) { view.onclick = () => openTrace(sha); view.ariaLabel = "View trace of " + cell.key; }
         return [cell.task, ...(several ? [cell.condition] : []), cell.repeat,
@@ -2017,6 +2215,7 @@
       candidateList(s, target);
       probeList(s, target);
       researcherOverview(s, target);
+      workspaceRounds(s, target);
       document.querySelector("#detail").replaceChildren();
       const first = s.candidates.find(c => c.id === selectedId(s)) || s.candidates.at(-1);
       if (first) showCandidate(s, first);
