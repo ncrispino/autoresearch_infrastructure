@@ -12,7 +12,8 @@ from harbor.job import Job
 from harbor.models.task.config import TaskConfig as FilesystemTask
 from harbor.models.trial.config import AgentConfig
 
-from autoresearch_infrastructure.coding_agent import CodingAgent, native_agent_cost
+from autoresearch_infrastructure.coding_agent import (CodingAgent, FinishedResearcherError,
+                                                     native_agent_cost)
 from autoresearch_infrastructure.persistence import write_json
 
 IMAGE = "sha256:" + "a" * 64
@@ -138,7 +139,8 @@ def test_failed_native_researcher_retains_original_partial_trajectory(tmp_path, 
     _, originals = fake_jobs(monkeypatch, failure=failure)
     agent = CodingAgent(agent={"name": "terminus-2", "model_name": "fixture-model"}, image=IMAGE)
     evidence = tmp_path / "agent"
-    with pytest.raises(RuntimeError, match="FixtureTimeout|Fixture native job failed"):
+    expected = FinishedResearcherError if failure == "result" else RuntimeError
+    with pytest.raises(expected, match="FixtureTimeout|Fixture native job failed"):
         agent.run("Fixture", workspace=tmp_path / "workspace", evidence=evidence, recorder=Recorder())
     assert (evidence / "trajectory.json").read_bytes() == originals[0].read_bytes()
     assert json.loads((evidence / "trajectory-metadata.json").read_text())["sha256"]

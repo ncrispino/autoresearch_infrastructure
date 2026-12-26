@@ -91,7 +91,7 @@ above them, `reviewer = false` and `baseline = false`:
 | Table | Contents |
 | --- | --- |
 | `[limits]` | How much the run may do. The keys are listed below. |
-| `[researcher]` | The Harbor agent that proposes candidates, as a Harbor `AgentConfig` table with a `model_name`. Leave it out to propose candidates yourself with `ari record`. |
+| `[researcher]` | The Harbor agent that proposes candidates, as a Harbor `AgentConfig` table with a `model_name`. Optional `max_attempts` permits 1 to 3 finished sessions per proposal. Without it, the existing start budget applies. Leave the table out to propose candidates yourself with `ari record`. |
 | `[reviewer]` | The Harbor agent that judges each candidate against the task's instructions. Leave it out to use the researcher's agent. |
 | `[review]` | How review goes, when review is on. The keys are listed below. |
 | `[probes]` | How many times a researcher may use each of the task's probes before each submission. See [Probes](#probes). |
@@ -117,7 +117,9 @@ tables. Then the task's `validity` function alone decides validity. Settings tha
 running without a settings file.
 
 The limits also fix the agent starts: at most one reviewer start for each candidate, and
-one researcher start for each candidate except the baseline. Verdict retries have
+up to `[researcher].max_attempts` researcher starts for each proposal after the
+baseline when configured (otherwise one per possible proposal across the run).
+Verdict retries have
 their own `reviewer_retry` starts, `verdict_retries` for each candidate, so they
 never use a start meant for a later candidate. See
 [Starts and the ledger](#starts-and-the-ledger).
@@ -426,6 +428,15 @@ candidate. The run stops when the candidates, the evaluations or the starts of
 either agent run out. Running the command again continues with the budget that
 is left.
 
+A finished researcher trial that fails, or a clean exit without a candidate,
+can start a fresh researcher up to `[researcher].max_attempts` times for the
+same proposal when that setting is configured. Each retry's prompt names the earlier read-only logs under
+`/previous-attempts/1/`, `/previous-attempts/2/`, and the latest safe draft
+under `/previous-draft/` when one was saved. Logs stay as files rather than
+being inserted into the prompt. A start whose Harbor ending cannot be
+confirmed stops the run for inspection. A submitted candidate ends that
+proposal's retry chain even if its researcher later exits with an error.
+
 The first command to open a run directory writes `plan.json`: the settings, the
 image, the instructions, and hashes of the task file, the context files and the
 package source. Opening the directory again after any of these changed fails
@@ -502,6 +513,8 @@ DIR/
       history/probes/<id>/   what researchers saw of each probe, when the task has probes
       probes.json, probes/   every probe that started, with its files
       agent/invocations/     researcher logs and trajectories
+      agent/retry-logs/      sealed transcript and ending copies mounted on retry
+      agent/failed-drafts/   safe unsubmitted drafts for researcher retries
       agent/inputs/          each start's exact prompt and input manifest
       agent/retained/        files exported after each start, when they are kept
       agent/researcher-starts.json   every researcher start, oldest first
@@ -991,7 +1004,7 @@ follow from the run settings:
 
 | Kind | Used by | Limit |
 | --- | --- | --- |
-| `researcher` | Each researcher start. | `candidates` minus one, because the baseline needs no researcher. `candidates` with `baseline = false`. |
+| `researcher` | Each researcher start. | `candidates` minus one (or `candidates` with `baseline = false`), multiplied by `[researcher].max_attempts` when set. |
 | `reviewer` | Each review. | `candidates`, also with `trust_seed`, where the baseline uses none. |
 | `reviewer_retry` | Each extra start that fixes an unreadable verdict. | `candidates` times `verdict_retries`. |
 | `solver_trial` | Each Harbor trial that a Harbor evaluator runs. | Named by the task. |

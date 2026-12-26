@@ -18,6 +18,10 @@ from .harbor_filesystem import (
 )
 
 
+class FinishedResearcherError(RuntimeError):
+    """Harbor returned a finished researcher trial that did not complete normally."""
+
+
 def native_agent_cost(evidence):
     """The cost an agent reported in its trajectory, or None when it reported none."""
     path = evidence / "trajectory.json"
@@ -78,9 +82,10 @@ class CodingAgent:
             sandbox=self.sandbox,
         )
         if trial.exception_info is not None:
-            raise RuntimeError("Native Harbor researcher failed: " + trial.exception_info.exception_type)
+            raise FinishedResearcherError("Native Harbor researcher failed: "
+                                          + trial.exception_info.exception_type)
         metadata = evidence / "trajectory-metadata.json"
         if not metadata.is_file():
-            raise RuntimeError("Native Harbor researcher did not retain its ATIF trajectory")
+            raise FinishedResearcherError("Native Harbor researcher did not retain its ATIF trajectory")
         return json.loads(metadata.read_text())
 

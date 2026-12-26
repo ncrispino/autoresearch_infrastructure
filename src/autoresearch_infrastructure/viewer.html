@@ -632,9 +632,13 @@
     const parentName = (s, id) => id && id !== "seed" ? id : s?.template ? "template" : "seed";
     // One word for how a candidate stands in the current setup. Each has its own mark, so color is never needed.
     function standing(e) {
+      if (e?.validity_record?.controller_error) return { key: "unreviewed", mark: "○", word: "Not judged" };
       if (e?.validity === "invalid") return { key: "invalid", mark: "✕", word: "Invalid" };
       if (e?.validity !== "valid") return { key: "unreviewed", mark: "○", word: "No verdict" };
-      return e.feasible === false ? { key: "limit", mark: "!", word: "Limit failed" }
+      if (e.evaluation && e.evaluation !== "completed")
+        return { key: "unreviewed", mark: "○", word: "Incomplete evaluation" };
+      return e.feasible === false && e.constraint_failures?.length
+        ? { key: "limit", mark: "!", word: "Limit failed" }
         : { key: "valid", mark: "✓", word: "Valid" };
     }
     // How the candidate's measurement compares, by the first metric of the objective on which the two differ.
@@ -905,7 +909,9 @@
       const versions = build("div", "version-outcomes"), MANY_CHIPS = 50;
       let anyOver = false;
       rows.forEach(({ c, status }, i) => {
-        const over = status === "valid" && currentEvidence(s, c).feasible === false;
+        const evidence = currentEvidence(s, c);
+        const over = status === "valid" && evidence.evaluation === "completed"
+          && evidence.feasible === false && evidence.constraint_failures?.length;
         const button = build("button", status + (over ? " over" : ""),
           i + (hasBaseline(s) ? 2 : 1) + (status === "invalid" ? " ✕" : over ? " !" : ""));
         button.dataset.candidate = c.id; anyOver ||= over;
@@ -1784,13 +1790,13 @@
       const results = { pass: "Passed", fail: "Failed" };
       const checks = (Array.isArray(record.checks) ? record.checks : []).map(x => x?.criterion
         ? `${results[x.status] || words(x.status)}: ${words(x.criterion)}${x.reason ? ". " + x.reason : ""}` : x);
-      block(stateTag(standing({ validity: e.validity })),
+      block(stateTag(standing({ validity: e.validity, validity_record: record })),
         record.decided_by && build("span", "muted", record.decided_by === "trusted_seed"
           ? " · trusted starting files, not reviewed" : " · decided by " + words(record.decided_by)),
         ...(reasons.length ? reasonList(reasons) : [build("p", "muted", "No reasons were recorded.")]),
         ...(checks.length ? reasonList(checks, 8) : []));
       const failures = e.constraint_failures || [];
-      if (failures.length || e.feasible === false)
+      if (failures.length)
         block(stateTag({ key: "limit", mark: "!", word: "Limit failed" }),
           failures.length > 1 && build("span", "muted", ` · ${failures.length} times`), ...reasonList(failures, 3));
       if (e.evaluation !== "completed")

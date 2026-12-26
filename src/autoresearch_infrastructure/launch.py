@@ -26,7 +26,8 @@ from .ledger import StartLedger, capacity
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .probes import Probes, limited
 from .research import BASELINE, SEED, DuplicateCandidateError, Research
-from .search import RESEARCHER_PROTOCOL, candidate_path, propose, researcher_starts, reset_candidate
+from .search import (RESEARCHER_PROTOCOL, candidate_path, propose, researcher_retry_history,
+                     researcher_starts, reset_candidate)
 from .source_tree import python_tree_hash, snapshot, task_context_digest
 from .task import Run, RunSettings, Task, load_task
 
@@ -627,6 +628,17 @@ def run_researchers(run: OpenRun) -> dict:
             _check_baseline(research, rejected)
         while (stopped := _exhausted(run, panel)) is None:
             parent = research.next_parent
+            previous = researcher_retry_history(research, parent)
+            last = researcher_starts(research)[-1:]
+            if (settings.researcher_attempts is not None and last
+                    and last[0].get("parent_id") == parent
+                    and last[0].get("submitted") is False
+                    and last[0].get("retryable") is not True):
+                raise RuntimeError("The last researcher start did not have a confirmed retryable ending; "
+                                   "inspect its saved evidence before another paid start")
+            if settings.researcher_attempts is not None and len(previous) >= settings.researcher_attempts:
+                raise RuntimeError(f"Researcher did not submit after {len(previous)} of "
+                                   f"{settings.researcher_attempts} allowed attempts")
             number = len(researcher_starts(research)) + 1
 
             def view(parent_id):
@@ -652,7 +664,7 @@ def run_researchers(run: OpenRun) -> dict:
                 prompt = present_start(inputs, start)
                 if not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("A presenter must return the prompt text")
-                proposals.append({"parent_id": parent, **propose(
+                result = propose(
                     research, agent, prompt, parent_id=parent, repeats=repeats, ledger=ledger,
                     context=run.context, history=history or research.root / "history",
                     refresh=lambda: view(parent),  # rebuilds the view in place
@@ -660,7 +672,15 @@ def run_researchers(run: OpenRun) -> dict:
                     probes=run.probes, submissions=start.submissions, advance=advance, candidate=candidate_path(start),
                     record={**manifest, "presenter": _identity(run.task.presenter) or "default",
                             "environment": run.environment.prepared() if run.environment else None},
-                )})
+                )
+                proposals.append({"parent_id": parent, **result})
+                if settings.researcher_attempts is not None and not result["submitted"]:
+                    if not result["retryable"]:
+                        raise RuntimeError("Researcher ending was not confirmed retryable; "
+                                           "inspect its saved evidence before another paid start")
+                    if len(researcher_retry_history(research, parent)) >= settings.researcher_attempts:
+                        raise RuntimeError(f"Researcher did not submit after "
+                                           f"{settings.researcher_attempts} allowed attempts")
             finally:
                 memory_views.discard(history)
     except Exception as error:

@@ -34,7 +34,8 @@ def immutable_image(image, role: str) -> str:
 
 
 _NOT_FOR_CANDIDATE = {"workspace", "context", "history", "run", "opt", "tmp", "installed-agent", "review",
-                      "proc", "sys", "dev", "etc", "bin", "sbin", "lib", "lib64", "usr", "logs", "tests"}
+                      "previous-attempts", "previous-draft", "proc", "sys", "dev", "etc", "bin", "sbin",
+                      "lib", "lib64", "usr", "logs", "tests"}
 
 
 def candidate_mount(path) -> str:

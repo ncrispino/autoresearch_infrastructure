@@ -222,6 +222,35 @@ def test_a_verdict_in_the_wrong_form_is_corrected_by_a_retry_start(tmp_path, age
         assert result['evidence']['validity']['decided_by'] == 'reviewer'
 
 
+def test_terminal_reviewer_failure_retries_same_candidate_and_shared_budget(tmp_path, agent):
+    calls, outcomes = agent
+    outcomes[:] = ['failure', 'malformed', 'valid']
+    with make(tmp_path, policy()) as research:
+        result = research.record_candidate()
+        assert result['status'] == 'valid' and len(calls) == 3
+        assert calls[0]['workspace'] == calls[1]['workspace'] == calls[2]['workspace']
+        assert 'fresh attempt' in _prompt(calls[1])
+        assert 'Correction 2 of 2' in _prompt(calls[2])
+        ledger = json.loads((research.output / 'validity-starts.json').read_text())
+        assert ledger['counts'] == {'reviewer': 1, 'reviewer_retry': 2}
+        errors = json.loads((calls[0]['workspace'].parent / 'verdict-errors.json').read_text())
+        assert [row['code'] for row in errors] == ['reviewer_execution_failed', 'malformed_json']
+
+
+def test_exhausted_terminal_reviewer_failures_are_unjudged(tmp_path, agent):
+    calls, outcomes = agent
+    outcomes[:] = ['failure'] * 3
+    with make(tmp_path, policy()) as research:
+        result = research.record_candidate()
+        assert result['status'] == 'invalid' and len(calls) == 3
+        validity = result['evidence']['validity']
+        assert validity['controller_error'] == 'ReviewerExecutionError'
+        assert validity['review_error']['tries'] == 3
+        assert 'not judged' in validity['reasons'][0]
+        assert 'decided_by' not in validity
+        assert research.review_failed('candidate-0001')
+
+
 def test_a_verdict_that_stays_malformed_is_recorded_as_not_judged_and_reviewed_again(tmp_path, agent):
     calls, outcomes = agent
     outcomes[:] = ['malformed'] * 3
@@ -277,19 +306,20 @@ def test_a_reviewer_rejection_can_be_measured_but_is_never_selected(tmp_path, ag
 
 def test_failed_review_is_charged_and_retry_cannot_reset_review_budget(tmp_path, agent):
     calls, outcomes = agent
-    outcomes[:] = ['failure']
+    outcomes[:] = ['failure'] * 3
     validity = policy(max_reviews=1)
     with make(tmp_path, validity) as research:
         result = research.record_candidate()
         assert result['status'] == 'invalid'
         ledger = json.loads((research.output / 'validity-starts.json').read_text())
-        start = next(iter(ledger['starts'].values()))
-        assert start['status'] == 'failed' and start['cost_usd'] == 0.01
+        assert ledger['counts'] == {'reviewer': 1, 'reviewer_retry': 2}
+        assert all(start['status'] == 'failed' and start['cost_usd'] == 0.01
+                   for start in ledger['starts'].values())
     with make(tmp_path, validity) as resumed:
         result = resumed.record_candidate('candidate-0001')
         assert result['status'] == 'invalid'
         assert resumed.state['solver_trial_starts'] == 0
-        assert len(calls) == 1
+        assert len(calls) == 3
         assert json.loads((resumed.output / 'validity-starts.json').read_text())['counts']['reviewer'] == 1
 
 

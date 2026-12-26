@@ -8,6 +8,7 @@ import pytest
 
 import autoresearch_infrastructure as ari
 from autoresearch_infrastructure import launch
+from autoresearch_infrastructure.coding_agent import FinishedResearcherError
 from autoresearch_infrastructure.persistence import write_json
 from autoresearch_infrastructure.research import DuplicateCandidateError
 
@@ -58,7 +59,8 @@ def example(tmp_path):
     return SimpleNamespace(directory=directory, settings=settings, output=tmp_path / "run")
 
 
-def fake_researcher(monkeypatch, values, *, fail_on=()):
+def fake_researcher(monkeypatch, values, *, fail_on=(), unsafe_fail_on=(),
+                    no_submit_on=(), ambiguous_fail_on=()):
     """Each start writes the next value and submits it, as a Harbor researcher would."""
     prompts = []
 
@@ -68,11 +70,33 @@ def fake_researcher(monkeypatch, values, *, fail_on=()):
 
         def run(self, prompt, *, workspace, evidence, readonly, recorder, jobs_root):
             prompts.append(prompt)
-            assert sorted(readonly.values()) == ["/context", "/history"]
+            assert {"/context", "/history"} <= set(readonly.values())
             context = next(path for path, target in readonly.items() if target == "/context")
             assert json.loads((context / "target.json").read_text()) == {"target": 10}
+            if len(prompts) in ambiguous_fail_on:
+                raise RuntimeError("fixture ambiguous Harbor ending")
+            if len(prompts) in no_submit_on:
+                write_json(evidence / "trajectory.json", {"steps": [], "note": "clean exit without submission"})
+                return {}
             if len(prompts) in fail_on:
-                raise RuntimeError("fixture researcher failure")
+                write_json(evidence / "trajectory.json", {"steps": [], "note": "finished failed trial"})
+                if len(prompts) in unsafe_fail_on:
+                    (workspace / "candidate/unsafe").symlink_to("value.json")
+                else:
+                    (workspace / "candidate/value.json").write_text("4")
+                raise FinishedResearcherError("fixture researcher failure")
+            if fail_on and len(prompts) > min(fail_on):
+                mounted = {target: path for path, target in readonly.items()}
+                for number in range(1, len(prompts)):
+                    prior = mounted[f"/previous-attempts/{number}"]
+                    assert (prior / "failure.json").is_file()
+                    assert (prior / "trajectory.json").is_file()
+                    assert sorted(path.name for path in prior.iterdir()) == ["failure.json", "trajectory.json"]
+                if unsafe_fail_on:
+                    assert "/previous-draft" not in mounted
+                else:
+                    assert json.loads((mounted["/previous-draft"] / "value.json").read_text()) == 4
+                assert json.loads((workspace / "candidate/value.json").read_text()) == 0
             (workspace / "candidate/value.json").write_text(json.dumps(values[len(prompts) - 1]))
             recorder.dispatch_record_candidate("research", {
                 "candidate": "workspace", "proposal": {"hypothesis": "Closer", "mechanism": "New value"},
@@ -163,6 +187,9 @@ def test_a_changed_task_settings_or_image_needs_a_fresh_output(example, change):
     (f'[reviewer]\n{AGENT}[review]\nrejected_baseline = "skip"\n', "stop.*continue"),
     ('reviewer = false\n[review]\nrejected_baseline = "continue"\n', "review is turned off"),
     (f'[reviewer]\n{AGENT}[review]\ntrust_seed = "yes"\n', "true or false"),
+    (f'reviewer = false\n[researcher]\nmax_attempts = 0\n{AGENT}', "from 1 to 3"),
+    (f'reviewer = false\n[researcher]\nmax_attempts = 4\n{AGENT}', "from 1 to 3"),
+    (f'reviewer = false\n[researcher]\nmax_attempts = true\n{AGENT}', "from 1 to 3"),
 ])
 def test_invalid_settings_fail_before_anything_is_created(example, text, reason):
     with pytest.raises(ValueError, match=reason):
@@ -241,17 +268,88 @@ def test_researchers_propose_from_the_selected_candidate_until_starts_run_out(ex
 
 def test_a_failed_researcher_is_charged_and_the_next_one_continues(example, monkeypatch):
     prompts = fake_researcher(monkeypatch, [None, 7], fail_on={1})
-    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = 3\n[researcher]\n{AGENT}")
+    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = 2\n"
+                                f"[researcher]\nmax_attempts = 2\n{AGENT}")
     run = launch.open_run(example.directory, settings, example.output, IMAGE)
     with run.research:
         summary = launch.run_researchers(run)
     assert [item["status"] for item in summary["proposals"]] == ["failed", "completed"]
-    assert summary["proposals"][0]["error"] == "RuntimeError: fixture researcher failure"
+    assert summary["proposals"][0]["error"] == "FinishedResearcherError: fixture researcher failure"
     assert summary["proposals"][0]["submitted"] is False
     assert summary["starts"] == {"researcher": 2} and len(prompts) == 2
     assert summary["selected"] == "candidate-0002"
     failure = Path(summary["proposals"][0]["evidence"]) / "failure.json"
-    assert json.loads(failure.read_text())["type"] == "RuntimeError"
+    assert json.loads(failure.read_text())["type"] == "FinishedResearcherError"
+    draft = summary["proposals"][0]["draft"]
+    assert json.loads((run.research.root / draft["path"] / "value.json").read_text()) == 4
+    assert "`/previous-draft/`" in prompts[1]
+    assert "`/previous-attempts/1/trajectory.json`" in prompts[1]
+
+
+def test_unsafe_failed_draft_is_not_mounted_but_failure_transcript_is(example, monkeypatch):
+    prompts = fake_researcher(monkeypatch, [None, 7], fail_on={1}, unsafe_fail_on={1})
+    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = 2\n"
+                                f"[researcher]\nmax_attempts = 2\n{AGENT}")
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert [item["status"] for item in summary["proposals"]] == ["failed", "completed"]
+    assert summary["proposals"][0]["draft"]["path"] is None
+    assert "`/previous-attempts/1/trajectory.json`" in prompts[1]
+    assert "`/previous-draft/`" not in prompts[1]
+
+
+def test_researcher_third_attempt_sees_both_failed_logs_and_can_submit(example, monkeypatch):
+    prompts = fake_researcher(monkeypatch, [None, None, 7], fail_on={1, 2})
+    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = 2\n"
+                                f"[researcher]\nmax_attempts = 3\n{AGENT}")
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert [item["status"] for item in summary["proposals"]] == ["failed", "failed", "completed"]
+    assert summary["starts"] == {"researcher": 3}
+    assert run.ledger.limits["researcher"] == 3
+    assert summary["selected"] == "candidate-0002"
+    assert "`/previous-attempts/1/trajectory.json`" in prompts[2]
+    assert "`/previous-attempts/2/trajectory.json`" in prompts[2]
+
+
+def test_researcher_stops_after_three_failed_attempts(example, monkeypatch):
+    prompts = fake_researcher(monkeypatch, [None, None, None], fail_on={1, 2, 3})
+    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = 2\n"
+                                f"[researcher]\nmax_attempts = 3\n{AGENT}")
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert summary["status"] == "failed"
+    assert "3 allowed attempts" in summary["error"]
+    assert len(prompts) == 3 and summary["starts"] == {"researcher": 3}
+    assert all(item["submitted"] is False for item in summary["proposals"])
+
+
+def test_clean_researcher_exit_without_submission_is_retryable(example, monkeypatch):
+    prompts = fake_researcher(monkeypatch, [None, 7], no_submit_on={1})
+    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = 2\n"
+                                f"[researcher]\nmax_attempts = 2\n{AGENT}")
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert summary["selected"] == "candidate-0002"
+    assert summary["proposals"][0]["error"] == "Researcher ended without submitting a candidate"
+    assert len(prompts) == 2
+    assert "`/previous-attempts/1/trajectory.json`" in prompts[1]
+
+
+def test_unconfirmed_researcher_ending_never_auto_retries(example, monkeypatch):
+    prompts = fake_researcher(monkeypatch, [None], ambiguous_fail_on={1})
+    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = 2\n"
+                                f"[researcher]\nmax_attempts = 3\n{AGENT}")
+    run = launch.open_run(example.directory, settings, example.output, IMAGE)
+    with run.research:
+        summary = launch.run_researchers(run)
+    assert summary["status"] == "failed"
+    assert "not confirmed retryable" in summary["error"]
+    assert len(prompts) == 1 and summary["starts"] == {"researcher": 1}
 
 
 def test_the_loop_stops_before_a_candidate_it_cannot_evaluate(example, monkeypatch):

@@ -11,11 +11,11 @@ from pathlib import Path
 from string import Template
 from uuid import uuid4
 
-from .coding_agent import native_agent_cost
-from .persistence import sha256_file, write_json
+from .coding_agent import FinishedResearcherError, native_agent_cost
+from .persistence import digest, sha256_file, write_json
 from .probes import ProbeError
 from .research import SEED, DuplicateCandidateError
-from .source_tree import snapshot, task_context_digest
+from .source_tree import materialize, snapshot, task_context_digest
 
 RESEARCHER_PROTOCOL = Template(Path(__file__).with_name("researcher-protocol.md").read_text())
 
@@ -294,6 +294,31 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
     files left outside ``candidate/`` as a sealed copy. ``False`` clears the
     workspace and exports nothing, so a start begins with only the candidate.
     """
+    previous = researcher_retry_history(research, parent_id)
+    draft = previous[-1].get("draft") if previous else None
+    previous_logs = []
+    for item in previous:
+        log = item["retry_log"]
+        source = research.root / log["path"]
+        if task_context_digest(source) != log["sha256"]:
+            raise ValueError(f"Saved failed researcher log changed: {source}")
+        previous_logs.append(source)
+    if previous:
+        paths = "\n".join(
+            f"- Attempt {number}: `/previous-attempts/{number}/trajectory.json` when saved, "
+            f"and `/previous-attempts/{number}/failure.json` for its ending."
+            for number, _ in enumerate(previous, 1)
+        )
+        prompt += ("\n\nEarlier researcher attempts for this same proposal ended without a "
+                   "candidate. Their saved logs are available as read-only files:\n"
+                   f"{paths}\nRead the relevant steps before continuing. Your editable candidate "
+                   "starts from the controller-selected parent, not from an earlier draft.\n")
+    if draft and draft.get("path"):
+        draft_path = research.root / draft["path"]
+        if digest(snapshot(draft_path)) != draft["sha256"]:
+            raise ValueError(f"Saved failed researcher draft changed: {draft_path}")
+        prompt += ("The previous draft is read-only at `/previous-draft/`. Use its changes "
+                   "only if they are useful.\n")
     key = ledger.start("researcher", str(research.output))
     invocation = uuid4().hex
     evidence = research.root / "agent/invocations" / invocation
@@ -308,12 +333,18 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
                            parent_id=parent_id, repeats=repeats, preloaded=None, view=own_view)
     recorder = SubmissionRecorder(research, parent_id, repeats, limit=submissions, advance=advance,
                                   candidate=candidate, refresh=refresh, probes=probes)
-    status, error, settled = "failed", None, False
+    status, error, settled, retryable = "failed", None, False, False
     described = {
         **(record or {}),
         "parent_id": parent_id,
         "parent_hash": research.seed_hash if parent_id == SEED else research.candidates[parent_id]["source_hash"],
         "prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+        **({"previous_attempts": [{"invocation": item["invocation"],
+                                   "trajectory_sha256": item.get("trajectory_sha256"),
+                                   "retry_log": item.get("retry_log"),
+                                   "draft": item.get("draft")}
+                                  for item in previous]}
+           if previous else {}),
     }
     try:
         restored = None
@@ -335,11 +366,23 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
                 evidence=evidence,
                 # A task with no context files gets no /context, so the file table lists only what exists.
                 readonly={**({context: "/context"} if any(Path(context).iterdir()) else {}),
-                          history: "/history"},
+                          history: "/history",
+                          **{source: f"/previous-attempts/{number}"
+                             for number, source in enumerate(previous_logs, 1)},
+                          **({draft_path: "/previous-draft"} if draft and draft.get("path") else {})},
                 recorder=recorder,
                 jobs_root=research.output / "harbor-jobs",
             )
-            status = "completed"
+            if recorder.attempts:
+                status = "completed"
+            else:
+                error = "Researcher ended without submitting a candidate"
+                write_json(evidence / "failure.json", {"type": "NoSubmission", "message": error})
+                retryable = True
+        except FinishedResearcherError as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            write_json(evidence / "failure.json", {"type": type(exc).__name__, "message": str(exc)})
+            retryable = recorder.attempts == 0
         except Exception as exc:
             error = f"{type(exc).__name__}: {exc}"
             write_json(evidence / "failure.json", {"type": type(exc).__name__, "message": str(exc)})
@@ -351,10 +394,24 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
         cost = native_agent_cost(evidence) if settled else None
         ledger.finish(key, status=status, cost_usd=cost)
         _index_trajectory(research, evidence)
-        _log_start(research, invocation, evidence, status, _export(research, invocation) if retain else None)
+        retry_log = None
+        if settled and status == "failed" and recorder.attempts == 0 and retryable:
+            try:
+                retry_log = _save_retry_log(research, invocation, evidence)
+            except (OSError, UnicodeError, ValueError) as exc:
+                retryable = False
+                error = f"{error}; failed to preserve retry logs: {type(exc).__name__}: {exc}"
+        failed_draft = (_save_failed_draft(research, invocation)
+                        if settled and status == "failed" and recorder.attempts == 0 else None)
+        _log_start(research, invocation, evidence, status,
+                   _export(research, invocation) if retain else None,
+                   parent_id=parent_id, draft=failed_draft,
+                   retry_log=retry_log, submitted=recorder.attempts > 0,
+                   retryable=retryable, error=error)
         if inputs.is_dir():
             write_json(inputs / "inputs.json", {**described, "submissions": recorder.submissions})
     return {"status": status, "submitted": recorder.attempts > 0, "error": error, "evidence": str(evidence),
+            "draft": failed_draft, "retry_log": retry_log, "retryable": retryable,
             "candidates": [entry["candidate_id"] for entry in recorder.submissions]}
 
 
@@ -364,7 +421,20 @@ def researcher_starts(research) -> list[dict]:
     return json.loads(path.read_text())["starts"] if path.exists() else []
 
 
-def _log_start(research, invocation: str, evidence: Path, status: str, retained: dict | None) -> None:
+def researcher_retry_history(research, parent_id: str) -> list[dict]:
+    """Confirmed finished, unsubmitted attempts since the last submitted candidate."""
+    previous = []
+    for start in reversed(researcher_starts(research)):
+        if (start.get("parent_id") != parent_id or start.get("submitted") is not False
+                or start.get("retryable") is not True or not start.get("retry_log")):
+            break
+        previous.append(start)
+    return list(reversed(previous))
+
+
+def _log_start(research, invocation: str, evidence: Path, status: str, retained: dict | None,
+               *, parent_id: str, draft: dict | None, submitted: bool, retryable: bool,
+               retry_log: dict | None, error: str | None) -> None:
     trajectory = evidence / "trajectory.json"
     starts = researcher_starts(research)
     starts.append({
@@ -373,8 +443,40 @@ def _log_start(research, invocation: str, evidence: Path, status: str, retained:
         "trajectory": trajectory.relative_to(research.root).as_posix() if trajectory.is_file() else None,
         "trajectory_sha256": sha256_file(trajectory) if trajectory.is_file() else None,
         "retained": retained,
+        "parent_id": parent_id,
+        "draft": draft,
+        "retry_log": retry_log,
+        "submitted": submitted,
+        "retryable": retryable,
+        "error": error,
     })
     write_json(research.root / "agent/researcher-starts.json", {"starts": starts})
+
+
+def _save_retry_log(research, invocation: str, evidence: Path) -> dict:
+    """Seal only the transcript and ending for the next researcher's read-only mount."""
+    target = research.root / "agent/retry-logs" / invocation
+    target.mkdir(parents=True, exist_ok=False)
+    for name in ("trajectory.json", "failure.json"):
+        source = evidence / name
+        if source.is_file():
+            shutil.copyfile(source, target / name)
+    if not (target / "failure.json").is_file():
+        raise ValueError("Finished failed researcher has no failure.json")
+    return {"path": target.relative_to(research.root).as_posix(),
+            "sha256": task_context_digest(target)}
+
+
+def _save_failed_draft(research, invocation: str) -> dict:
+    """Seal an unsubmitted draft for inspection without recording a candidate."""
+    try:
+        payload = snapshot(research.workspace)
+        target = research.root / "agent/failed-drafts" / invocation
+        materialize(target, payload)
+        return {"path": target.relative_to(research.root).as_posix(),
+                "sha256": digest(payload)}
+    except (OSError, UnicodeError, ValueError) as exc:
+        return {"path": None, "error": f"{type(exc).__name__}: {exc}"}
 
 
 def _export(research, invocation: str) -> dict:

@@ -178,6 +178,22 @@ review for each candidate and one researcher for each candidate after the
 baseline. A failed start still counts. None of this caps tokens or cost, so
 also set the turn and token limits your agents support.
 
+Set `max_attempts = 3` under `[researcher]` to allow up to three finished
+researcher sessions for one proposal. Without this setting, ARI keeps the
+existing candidate-derived researcher start budget. A failed Harbor
+trial or a clean agent exit without a submission uses one attempt. The next
+session starts with fresh context and a copy of the selected parent. Its prompt
+points to sealed, read-only logs at `/previous-attempts/1/`, then
+`/previous-attempts/2/`; each has `trajectory.json` when Harbor saved one and
+`failure.json` with the ending. Job configuration is not mounted. A source-tree-valid draft from the latest
+failed session is available separately at `/previous-draft/`. ARI never
+submits a draft on the researcher's behalf. An unconfirmed Harbor ending stops
+the run for inspection instead of starting another paid session.
+An isolated validity reviewer gets up to two extra starts for a malformed
+verdict or a confirmed terminal job failure. Those starts share the same
+`reviewer_retry` allocation. If all attempts fail, the candidate is marked
+not judged and is not evaluated. Ambiguous starts are not retried automatically.
+
 To grade your own edits with no agent and no model, use settings without a
 researcher: `ari record examples/curve-fitting --config examples/curve-fitting/local.toml --output runs/mine`.
 That needs only Docker.
@@ -313,6 +329,8 @@ summary.json   the outcome of the last run
 metric by candidate and shows how many proposals were valid. Select a candidate to
 see its proposal and verdict, its diff from its parent, its measurements, and
 transcripts of the agents' sessions. To keep or send one self-contained page, run `ari view <dir> --html <file>`.
+The page labels an unfinished evaluation as incomplete. It reserves “Limit
+failed” for a completed measurement that violated a declared metric bound.
 
 Integrations can register any validated Harbor `Trajectory` with
 `publish_atif`, then serve its jobs directory through
