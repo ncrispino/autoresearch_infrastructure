@@ -687,8 +687,9 @@ finish, and otherwise reports the duplicate.
 | `remaining_evaluations` | Evaluations left in the limit, or `"unlimited"`. |
 | `evidence["validity"]` | The verdict and its reasons. |
 | `evidence["evaluation"]` | `not_started`, `completed` or `incomplete`. |
-| `evidence["metrics"]` | The mean of each metric, by metric name. |
-| `evidence["score"]` | The objective's value. |
+| `evidence["task_completed"]` | `False` when an evaluation returned `completed=False`. `evidence["evaluation"]` is then still `completed`, because nothing is left to run. |
+| `evidence["metrics"]` | The mean of each metric, by metric name. `None` when an evaluation returned `completed=False`. |
+| `evidence["score"]` | The objective's value, or `None` as for the metrics. |
 | `evidence["feasible"]` | Whether every bound holds. `evidence["constraint_failures"]` lists the measurements that broke one. |
 | `evidence["total_repeats"]` | The number of complete repeats. |
 
@@ -722,7 +723,7 @@ retries evaluations that failed or were interrupted, unless the experiment has a
 | `research.proposals` | The number of saved candidates, including the baseline. |
 | `research.selected` | The selected candidate's ID, or `None`. |
 | `research.evidence(id)` | The evidence dictionary of one candidate. |
-| `research.measured(id)` | Whether a candidate is valid and fully measured. |
+| `research.measured(id)` | Whether a candidate is valid and every requested evaluation finished. |
 | `research.candidate_files(id)` | The read-only directory of a saved candidate. |
 | `research.evaluation_artifacts(id)` | A tuple of integrity-checked `EvaluationArtifact` records for completed attempts. Each record names its case, condition, repeat, attempt number, researcher-visible `artifacts`, and optional trusted `private_artifacts`. Private evidence is sealed with the result but never mounted in `/history`. Failed or interrupted attempts are omitted; changed evidence raises `ValueError`. |
 | `research.reset_workspace(id)` | Replaces the workspace with a saved candidate's files. |
@@ -824,6 +825,26 @@ affect selection unless they carry a bound.
 A wrong answer that was graded normally is a completed measurement with a low
 metric, and it competes. A missing or unfinished evaluation has no value. It is
 never treated as zero, and its candidate cannot be selected.
+
+When an evaluation returns `completed=False`, its metrics are placeholders, so ARI
+does not average them and the candidate has no score. `summary.json` and the
+results page show the candidate as `incomplete`, with how many evaluations finished:
+
+```json
+{"candidate_id": "candidate-0002", "evaluation": "incomplete", "metrics": null, "score": null,
+ "evaluations": {"finished": 8, "scheduled": 9, "unfinished": "1 failed after 3 attempts"}}
+```
+
+With [retries](#retry-failed-evaluations), `unfinished` and the page say why the rest have no
+measurement: paused, attempts used up, not retried, no evaluations left, waiting or
+interrupted. The page's Evaluations tab says it for each case and repeat, with the last error.
+An evaluation that finished on a retry counts as finished.
+
+- **The baseline:** `ari run` stops before the first researcher, because later candidates
+  would have nothing to be compared with. To search without a measured baseline, use
+  [`baseline = false`](#start-from-a-template).
+- **A later candidate:** the run goes on, and the next researcher starts from the selected candidate.
+- **`ari record`:** the summary's status is `not_measured` and the exit status is 1.
 
 `research.check_metrics(ari.Evaluation({...}))` scores sample values without
 running validity or the evaluator, and uses no budget. It reports the score,
@@ -1008,7 +1029,7 @@ and repeat.
 | `ari.Evaluation` field | Meaning |
 | --- | --- |
 | `metrics` | A dictionary with exactly the declared metrics as keys and finite numbers as values. |
-| `completed` | `False` when the measurement did not finish. A graded failure is still `True`, the default. |
+| `completed` | `False` when the measurement did not finish. Its metrics are then placeholders, and the candidate gets [no score](#metrics-objectives-and-bounds). A graded failure is still `True`, the default. |
 | `trajectory` | Optional path of an ATIF trajectory file inside `context.artifacts`. |
 | `metadata` | Optional JSON data to save with the result. |
 | `artifacts` | Optional paths inside `context.artifacts`: the files or directories researchers are shown, whatever their size. Without it they are shown every file there, except that a file over [`history_file_mb`](#file-limits), 10 MB by default, is only listed. The trajectory is always shown. |

@@ -20,6 +20,7 @@ import copy
 import os
 import re
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
@@ -33,6 +34,85 @@ from .source_tree import snapshot
 PAUSED = "evaluation_paused"
 ATTEMPTS_USED = "evaluation_attempts_used"
 _MESSAGE_CHARACTERS = 2000
+
+
+def fully_measured(evidence: dict) -> bool:
+    """Whether every requested evaluation ended with a finished measurement, not a ``completed=False`` placeholder."""
+    return evidence.get("evaluation") == "completed" and evidence.get("task_completed") is not False
+
+
+def evaluation_counts(evidence: dict) -> tuple[int, int]:
+    """How many of a candidate's scheduled evaluations finished, and how many were scheduled."""
+    cells = [cell for cell in (evidence.get("cells") or {}).values() if isinstance(cell, dict)]
+    repeats = max(evidence.get("requested_total_repeats") or 0, evidence.get("total_repeats") or 0)
+    tasks = {*(evidence.get("evaluation_panel") or {}).get("tasks", ()), *(cell.get("task_id") for cell in cells)}
+    scheduled = len(tasks) * len({cell.get("condition") for cell in cells}) * repeats
+    finished = sum(_is_finished(cell) for cell in cells if (cell.get("repeat") or 0) <= repeats)
+    return finished, scheduled
+
+
+def attempts_used(cell: dict) -> int:
+    """Attempts that count against the limit: those the task called retryable.
+
+    An interrupted attempt was not the evaluation's fault, and a person who
+    settles a pause may allow one more, so neither counts.
+    """
+    return sum(start.get("decision") == "retry" and start.get("decided_by") == "task"
+               and start.get("status") != "interrupted" for start in cell["trial_starts"])
+
+
+def _is_finished(cell: dict) -> bool:
+    return cell.get("status") == "completed" and (cell.get("result") or {}).get("completed") is True
+
+
+def unfinished_reasons(evidence: dict) -> dict[str, str]:
+    """Why each started evaluation of a candidate has no finished measurement, by the evaluation's key.
+
+    ``paused`` waits for a person. ``attempts_used`` was retried as often as the
+    settings allow. ``final`` may not be retried. ``no_budget`` may be, but no
+    evaluation is left. ``waiting`` will be retried when the run goes on.
+    ``interrupted`` and ``failed`` are undecided, as without a ``retry`` function,
+    and ``not_completed`` is a kept ``completed=False`` result.
+    """
+    open_cells = {key: cell for key, cell in (evidence.get("cells") or {}).items()
+                  if isinstance(cell, dict) and cell.get("trial_starts") and not _is_finished(cell)}
+    error = evidence.get("error")
+    most = max(map(attempts_used, open_cells.values()), default=0)
+
+    def reason(cell):
+        last = cell["trial_starts"][-1]
+        decision = last.get("decision")
+        if decision == "pause":
+            return "paused"
+        if decision == "final":
+            return "final"
+        if decision == "retry":
+            if isinstance(error, str) and error.endswith("_start_limit"):
+                return "no_budget"
+            return "attempts_used" if error == ATTEMPTS_USED and attempts_used(cell) == most else "waiting"
+        if cell.get("status") == "completed":
+            return "not_completed"
+        return "interrupted" if last.get("status") == "interrupted" else "failed"
+
+    return {key: reason(cell) for key, cell in open_cells.items()}
+
+
+def unfinished_text(evidence: dict) -> str:
+    """The reasons as one line for people, such as ``1 failed after 3 attempts``. Empty when there is none to add."""
+    cells, found = evidence.get("cells") or {}, Counter()
+    for key, reason in unfinished_reasons(evidence).items():
+        tries = len(cells[key]["trial_starts"])
+        found[{
+            "paused": "paused for your decision",
+            "attempts_used": f"failed after {tries} attempt{'s' if tries != 1 else ''}",
+            "final": "failed and not retried",
+            "no_budget": "failed with no evaluations left to retry",
+            "waiting": "waiting to be retried",
+            "interrupted": "interrupted",
+            "failed": "failed",
+            "not_completed": None,  # the count of finished evaluations already says it
+        }[reason]] += 1
+    return ", ".join(f"{count} {text}" for text, count in found.items() if text)
 
 
 class EvaluationLifecycle:
@@ -251,15 +331,6 @@ class EvaluationLifecycle:
     def _cell_key(task_id: str, condition: str, repeat: int) -> str:
         return f"{task_id}/{condition}/{repeat}"
 
-    def _attempts_used(self, cell: dict) -> int:
-        """Attempts that count against the limit: those the task called retryable.
-
-        An interrupted attempt was not the evaluation's fault, and a person who
-        settles a pause may allow one more, so neither counts.
-        """
-        return sum(start.get("decision") == "retry" and start.get("decided_by") == "task"
-                   and start["status"] != "interrupted" for start in cell["trial_starts"])
-
     def _settle(self, session_id: str, candidate_id: str, evidence: dict, keys: list[str]) -> str | None:
         """Decide what follows each requested cell's last unfinished attempt.
 
@@ -288,7 +359,7 @@ class EvaluationLifecycle:
             return "infrastructure_error"
         if any(cell["trial_starts"][-1].get("decided_by") == "task"
                and cell["trial_starts"][-1]["status"] != "interrupted"
-               and self._attempts_used(cell) >= self.config.evaluation_attempts for cell in cells):
+               and attempts_used(cell) >= self.config.evaluation_attempts for cell in cells):
             return ATTEMPTS_USED
         return None
 

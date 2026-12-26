@@ -383,8 +383,8 @@ def run(
 
     with experiment("screen") as research:
         repeats = plan["screen"]["repeats"]
-        baseline = _record(research, BASELINE, repeats, proposal={"hypothesis": "Unchanged one-session baseline"})
-        if baseline["evidence"]["evaluation"] != "completed":
+        _record(research, BASELINE, repeats, proposal={"hypothesis": "Unchanged one-session baseline"})
+        if not research.measured(BASELINE):
             raise RuntimeError("Baseline panel is incomplete; do not start paid search")
         if fixed_payload is not None:
             if "candidate-0002" not in research.candidates:
@@ -425,7 +425,7 @@ def run(
                 confirmation.reset_workspace(winner)
             _record(confirmation, "candidate-0002", repeats, parent_id=BASELINE, proposal=promotion)
         complete = all(
-            confirmation.evidence(candidate_id).get("evaluation") == "completed"
+            confirmation.measured(candidate_id)
             for candidate_id in confirmation.candidates
         )
         write_json(output / "summary.json", {

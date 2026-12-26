@@ -69,6 +69,7 @@ Decide how it ends in each situation:
 | Situation | What to do | What ARI records |
 | --- | --- | --- |
 | The candidate was measured, however badly it did | Return an `ari.Evaluation` | A completed measurement. A wrong answer is a low score. |
+| The measurement did not finish, but there is something to keep, such as a partial trajectory | Return an `ari.Evaluation` with `completed=False` | No score, whatever its metrics say. The candidate cannot be selected, and `ari run` stops if it is the baseline. |
 | The measurement could not be made | Raise an exception | An incomplete evaluation with no score. The candidate cannot be selected. |
 
 ARI tries each evaluation once. If some failures are flukes, such as a rate limit, give the

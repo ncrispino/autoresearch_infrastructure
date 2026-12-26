@@ -20,6 +20,12 @@ from urllib.parse import quote
 from autoresearch_infrastructure import workspace_debug
 from autoresearch_infrastructure.file_limits import size as size_text
 from autoresearch_infrastructure.ledger import UNLIMITED
+from autoresearch_infrastructure.lifecycle import (
+    evaluation_counts,
+    fully_measured,
+    unfinished_reasons,
+    unfinished_text,
+)
 from autoresearch_infrastructure.persistence import digest
 from autoresearch_infrastructure.source_tree import diff_trees, snapshot
 from autoresearch_infrastructure.traces import atif_media_names
@@ -1026,10 +1032,25 @@ def _evidence_records(
                     metadata_path = attempts[-1]
             validator = _metadata(metadata_path, jobs, warnings)
         validity = record.get("validity") if isinstance(record.get("validity"), dict) else {}
+        evaluation, counts = record.get("evaluation"), {}
+        if evaluation in ("completed", "incomplete") and not fully_measured(record):
+            # An average over unfinished evaluations is not a measurement, so the page never gets one.
+            # Runs saved by earlier versions hold such averages.
+            evaluation = "incomplete"
+            record = {**record, "metrics": {}, "score": None, "objective": None, "objective_metrics": []}
+            finished, scheduled = evaluation_counts(record)
+            if finished < scheduled:
+                counts = {"finished_evaluations": finished, "scheduled_evaluations": scheduled,
+                          "unfinished_text": unfinished_text(record)}
+            reasons = unfinished_reasons(record)
+            for cell in cells:
+                if cell["key"] in reasons:
+                    cell["reason"] = reasons[cell["key"]]
         records.append(
             {
                 "contract": contract,
-                "evaluation": record.get("evaluation"),
+                "evaluation": evaluation,
+                **counts,
                 "validity": validity.get("verdict"),
                 "validity_reasons": validity.get("reasons", []),
                 "validity_checks": validity.get("checks", []),
@@ -1244,7 +1265,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                 and isinstance(record, dict)
                 and isinstance(validity, dict)
                 and validity.get("verdict") == "valid"
-                and record.get("evaluation") == "completed"
+                and fully_measured(record)
             ):
                 approach_counts[approach] = approach_counts.get(approach, 0) + 1
         ordered_candidates = sorted(
