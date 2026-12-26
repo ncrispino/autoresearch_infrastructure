@@ -208,9 +208,10 @@ def _print(summary: dict) -> None:
     print("Status:", summary["status"] + (f" ({reason})" if reason else ""))
     for row in summary["candidates"]:
         counts = row.get("evaluations")
-        unfinished = counts and f"{counts['finished']} of {counts['scheduled']} evaluations finished, so no score"
-        why = row.get("detail") or row["error"]
-        detail = row["metrics"] or (unfinished and "; ".join(filter(None, (unfinished, why)))) or "; ".join(row["reasons"]) or row.get("detail") or row["error"] or ""
+        unfinished = counts and "; ".join(filter(None, (
+            f"{counts['finished']} of {counts['scheduled']} evaluations finished, so no score",
+            counts.get("unfinished"), row.get("detail"))))
+        detail = row["metrics"] or unfinished or "; ".join(row["reasons"]) or row.get("detail") or row["error"] or ""
         print(f"  {row['candidate_id']}  {row['status']:<8}  {row['evaluation']:<11}  {detail}")
     for item in summary.get("paused_evaluations", ()):
         why = ": ".join(filter(None, (item["error"] or item["status"], item["message"])))

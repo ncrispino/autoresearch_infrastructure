@@ -377,6 +377,7 @@
       .candidate-table td[data-name] { font-size: 13px; }
       .candidate-table td .state { white-space: normal; }
       .candidate-table td[data-name]:nth-child(3n) { grid-column: 2; }
+      .candidate-table td[data-name="Status"]:has(.sub) { grid-column: 2 / -1; }
       .candidate-table td[data-name]::before {
         content: attr(data-name); display: block; font-size: var(--small); color: var(--muted);
       }
@@ -669,7 +670,11 @@
     const parentName = (s, id) => id && id !== "seed" ? id : s?.template ? "template" : "seed";
     // How much of an unfinished evaluation there is. Its candidate has no score.
     const finishedText = e => e?.scheduled_evaluations
-      ? `${e.finished_evaluations} of ${plural(e.scheduled_evaluations, "evaluation")} finished` : null;
+      ? `${e.finished_evaluations} of ${plural(e.scheduled_evaluations, "evaluation")} finished`
+        + (e.unfinished_text ? " · " + e.unfinished_text : "") : null;
+    // Why one evaluation has no finished measurement, when ARI knows more than its last error.
+    const REASONS = { paused: "Needs your decision", attempts_used: "Attempts used up", final: "Not retried",
+      no_budget: "No evaluations left to retry", waiting: "Waiting to be retried", interrupted: "Interrupted" };
     // One word for how a candidate stands in the current setup. Each has its own mark, so color is never needed.
     function standing(e) {
       if (e?.validity_record?.controller_error) return { key: "unreviewed", mark: "○", word: "Not judged" };
@@ -2004,7 +2009,7 @@
           failures.length > 1 && build("span", "muted", ` · ${failures.length} times`), ...reasonList(failures, 3));
       if (e.evaluation !== "completed")
         block(stateTag({ key: "unreviewed", mark: "○", word: "Evaluation " + words(e.evaluation || "not recorded") }),
-          finishedText(e) && build("span", "muted", ` · ${finishedText(e)}, so there is no score`));
+          finishedText(e) && build("span", "muted", ` · no score, ${finishedText(e)}`));
       if (e.contract === s.contract_hash) {
         const chosen = selectedId(s);
         const best = s.candidates.find(x => x.id === chosen), next = best === c && runnerUp(s, c);
@@ -2101,15 +2106,14 @@
         const last = cell.trial_starts.at(-1), metrics = unfinished ? undefined : cell.result?.metrics;
         const sha = traceOf(cell)?.sha256, view = sha && build("button", "linkish", "View trace");
         if (view) { view.onclick = () => openTrace(sha); view.ariaLabel = "View trace of " + cell.key; }
-        const why = last?.detail || last?.retry_error || last?.message || last?.error || (last && words(last.status));
-        // Only a task that decides retries has decisions; then say why the last attempt was not enough.
-        const problem = cell.status !== "completed" && (last?.decision ? (last.decision === "pause" ? "Paused: " : "") + why
-          : last?.detail || last?.error);
+        const why = last?.detail || last?.retry_error || last?.message || last?.error;
+        const problem = [REASONS[cell.reason], (cell.reason || cell.status !== "completed") && why].filter(Boolean).join(": ");
         return [cell.task, ...(several ? [cell.condition] : []), cell.repeat,
           ...(wide ? names.map(name => build("span", "", numberText(metrics?.[name]),
             outside(name, metrics?.[name]) && build("span", "sub limit", "! outside the limit"))) : [metricList(metrics)]),
-          build("span", "", stateTag({ key, mark, word: unfinished ? "not finished" : words(cell.status) }),
-            typeof problem === "string" && build("span", "sub clamp", problem)),
+          build("span", "", stateTag({ key, mark, word: cell.reason === "paused" ? "paused"
+            : cell.reason || unfinished ? "not finished" : words(cell.status) }),
+            problem && build("span", "sub clamp", problem)),
           cell.result ? yesNo(cell.result.completed) : null, cell.trial_starts.length, ...(traced ? [view || null] : [])];
       })));
       if (!several) wrap.append(build("p", "note", `Condition: ${[...conditions][0]} for every evaluation.`));

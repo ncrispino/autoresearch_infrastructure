@@ -20,7 +20,12 @@ from urllib.parse import quote
 from autoresearch_infrastructure import workspace_debug
 from autoresearch_infrastructure.file_limits import size as size_text
 from autoresearch_infrastructure.ledger import UNLIMITED
-from autoresearch_infrastructure.lifecycle import evaluation_counts, fully_measured
+from autoresearch_infrastructure.lifecycle import (
+    evaluation_counts,
+    fully_measured,
+    unfinished_reasons,
+    unfinished_text,
+)
 from autoresearch_infrastructure.persistence import digest
 from autoresearch_infrastructure.source_tree import diff_trees, snapshot
 from autoresearch_infrastructure.traces import atif_media_names
@@ -1034,8 +1039,13 @@ def _evidence_records(
             evaluation = "incomplete"
             record = {**record, "metrics": {}, "score": None, "objective": None, "objective_metrics": []}
             finished, scheduled = evaluation_counts(record)
-            if scheduled:
-                counts = {"finished_evaluations": finished, "scheduled_evaluations": scheduled}
+            if finished < scheduled:
+                counts = {"finished_evaluations": finished, "scheduled_evaluations": scheduled,
+                          "unfinished_text": unfinished_text(record)}
+            reasons = unfinished_reasons(record)
+            for cell in cells:
+                if cell["key"] in reasons:
+                    cell["reason"] = reasons[cell["key"]]
         records.append(
             {
                 "contract": contract,

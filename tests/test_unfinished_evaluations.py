@@ -8,6 +8,7 @@ import pytest
 
 import autoresearch_infrastructure as ari
 from autoresearch_infrastructure import cli, launch
+from autoresearch_infrastructure.lifecycle import unfinished_reasons, unfinished_text
 from autoresearch_infrastructure.probes import _result
 from autoresearch_infrastructure.research import DuplicateCandidateError
 from autoresearch_infrastructure.viewer import build_index
@@ -50,10 +51,10 @@ def search(tmp_path):
     (directory / "seed").mkdir(parents=True)
     (directory / "task.py").write_text(TASK)
 
-    def run(seed, *submitted, settings="", action=launch.run_researchers):
+    def run(seed, *submitted, settings="", limits="", action=launch.run_researchers):
         (directory / "seed/value.json").write_text(json.dumps(seed))
         (directory / "run.toml").write_text(
-            f"reviewer = false\n{settings}\n[limits]\ncandidates = {len(submitted) + 1}\nrepeats = 3\n"
+            f"reviewer = false\n{settings}\n[limits]\ncandidates = {len(submitted) + 1}\nrepeats = 3\n{limits}\n"
             '[researcher]\nname = "codex"\nmodel_name = "openai/fixture"\n')
         queue = list(submitted)
 
@@ -114,7 +115,7 @@ def test_an_evaluation_that_failed_after_complete_repeats_shows_no_partial_avera
     summary = search.run({"c/3": "error"})
     row, = summary["candidates"]
     assert (row["evaluation"], row["metrics"], row["score"]) == ("incomplete", None, None)
-    assert row["evaluations"] == {"finished": 8, "scheduled": 9}
+    assert row["evaluations"] == {"finished": 8, "scheduled": 9, "unfinished": "1 failed"}
     assert search.page()[0]["metrics"] == {} and search.page()[0]["finished_evaluations"] == 8
 
 
@@ -138,3 +139,48 @@ def test_the_page_hides_the_average_that_an_earlier_version_saved(search):
 def test_a_probe_that_did_not_finish_shows_no_metrics():
     shown, _, _ = _result(ari.Evaluation({ari.Metric("rough"): 0}, completed=False), Path("."))
     assert shown == {"completed": False, "metrics": None}
+
+
+def test_each_reason_for_an_unfinished_evaluation_is_told_apart():
+    def cell(*starts, status="missing", **more):
+        return {"task_id": "a", "condition": "default", "repeat": 1, "status": status, "trial_starts": list(starts), **more}
+
+    def start(decision=None, by="task", status="infrastructure_error"):
+        return {"status": status, **({"decision": decision, "decided_by": by} if decision else {})}
+
+    retry, kept = start("retry"), {"completed": False}
+    for error, unfinished, reason, text in (
+        ("evaluation_attempts_used", cell(retry, retry, retry), "attempts_used", "1 failed after 3 attempts"),
+        ("evaluation_attempts_used", cell(retry), "attempts_used", "1 failed after 1 attempt"),
+        ("evaluation_paused", cell(retry, start("pause")), "paused", "1 paused for your decision"),
+        ("evaluation_paused", cell(retry), "waiting", "1 waiting to be retried"),
+        ("evaluation_resolved", cell(start("retry", "person")), "waiting", "1 waiting to be retried"),
+        ("infrastructure_error", cell(retry, start("final")), "final", "1 failed and not retried"),
+        (None, cell(start("final", status="completed"), status="completed", result=kept), "final",
+         "1 failed and not retried"),
+        ("evaluator_start_limit", cell(retry), "no_budget", "1 failed with no evaluations left to retry"),
+        ("global_solver_trial_start_limit", cell(retry), "no_budget", "1 failed with no evaluations left to retry"),
+        ("interrupted", cell(start(status="interrupted")), "interrupted", "1 interrupted"),
+        ("infrastructure_error", cell(start()), "failed", "1 failed"),
+        (None, cell(start(status="completed"), status="completed", result=kept), "not_completed", ""),
+    ):
+        done = cell(retry, start(status="completed"), status="completed", result={"completed": True})
+        evidence = {"error": error, "cells": {"one": unfinished, "done": done}}
+        assert unfinished_reasons(evidence) == {"one": reason}, error
+        assert unfinished_text(evidence) == text
+    # Only the evaluation that reached the limit used up its attempts; the other could still be tried.
+    mixed = {"error": "evaluation_attempts_used", "cells": {"one": cell(retry, retry), "two": cell(retry)}}
+    assert unfinished_reasons(mixed) == {"one": "attempts_used", "two": "waiting"}
+
+
+def test_used_up_retries_are_named_in_the_summary_and_on_the_page(search, capsys):
+    task = TASK.replace("return ari.Task(", "return ari.Task(retry=lambda attempt: 'retry',")
+    (search.directory / "task.py").write_text(task)
+    summary = search.run({"a/1": 0}, {"b/2": "error"}, limits="evaluation_attempts = 2")
+    row = summary["candidates"][1]
+    assert row["evaluations"] == {"finished": 8, "scheduled": 9, "unfinished": "1 failed after 2 attempts"}
+    cli._print(summary)
+    assert "8 of 9 evaluations finished, so no score; 1 failed after 2 attempts" in capsys.readouterr().out
+    shown = search.page()[1]
+    assert shown["unfinished_text"] == "1 failed after 2 attempts"
+    assert {cell["key"]: cell["reason"] for cell in shown["cells"] if "reason" in cell} == {"b/default/2": "attempts_used"}

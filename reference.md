@@ -832,8 +832,13 @@ results page show the candidate as `incomplete`, with how many evaluations finis
 
 ```json
 {"candidate_id": "candidate-0002", "evaluation": "incomplete", "metrics": null, "score": null,
- "evaluations": {"finished": 8, "scheduled": 9}}
+ "evaluations": {"finished": 8, "scheduled": 9, "unfinished": "1 failed after 3 attempts"}}
 ```
+
+With [retries](#retry-failed-evaluations), `unfinished` and the page say why the rest have no
+measurement: paused, attempts used up, not retried, no evaluations left, waiting or
+interrupted. The page's Evaluations tab says it for each case and repeat, with the last error.
+An evaluation that finished on a retry counts as finished.
 
 - **The baseline:** `ari run` stops before the first researcher, because later candidates
   would have nothing to be compared with. To search without a measured baseline, use

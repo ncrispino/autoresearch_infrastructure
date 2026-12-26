@@ -24,7 +24,7 @@ from .file_limits import NO_LIMITS, size
 from .inputs import ResearcherInputs, present
 from .instructions import task_facts
 from .ledger import StartLedger, capacity
-from .lifecycle import evaluation_counts, fully_measured
+from .lifecycle import evaluation_counts, fully_measured, unfinished_text
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .probes import Probes, limited
 from .research import BASELINE, SEED, DuplicateCandidateError, Research
@@ -176,6 +176,8 @@ def _row(research: Research, candidate_id: str) -> dict:
     detail = _limit_error(evidence)
     evaluation, measured = evidence.get("evaluation", "not_started"), fully_measured(evidence)
     finished, scheduled = evaluation_counts(evidence)
+    counts = {"finished": finished, "scheduled": scheduled}
+    why = unfinished_text(evidence)
     return {
         "candidate_id": candidate_id,
         "parent_id": record["parent_id"],
@@ -189,7 +191,7 @@ def _row(research: Research, candidate_id: str) -> dict:
         # An average over unfinished evaluations is not a measurement, so it is never shown as one.
         "metrics": evidence.get("metrics") if measured else None,
         "score": evidence.get("score") if measured else None,
-        **({"evaluations": {"finished": finished, "scheduled": scheduled}} if scheduled and not measured else {}),
+        **({"evaluations": {**counts, **({"unfinished": why} if why else {})}} if finished < scheduled else {}),
         "error": evidence.get("error"),
         **({"detail": detail} if detail else {}),
     }
