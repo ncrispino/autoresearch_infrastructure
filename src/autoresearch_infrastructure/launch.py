@@ -24,6 +24,7 @@ from .file_limits import NO_LIMITS, size
 from .inputs import ResearcherInputs, present
 from .instructions import task_facts
 from .ledger import StartLedger, capacity
+from .lifecycle import evaluation_counts, fully_measured
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .probes import Probes, limited
 from .research import BASELINE, SEED, DuplicateCandidateError, Research
@@ -173,6 +174,8 @@ def _limit_error(evidence: dict) -> str | None:
 def _row(research: Research, candidate_id: str) -> dict:
     record, evidence = research.candidates[candidate_id], research.evidence(candidate_id)
     detail = _limit_error(evidence)
+    evaluation, measured = evidence.get("evaluation", "not_started"), fully_measured(evidence)
+    finished, scheduled = evaluation_counts(evidence)
     return {
         "candidate_id": candidate_id,
         "parent_id": record["parent_id"],
@@ -182,9 +185,11 @@ def _row(research: Research, candidate_id: str) -> dict:
         "decided_by": evidence.get("validity", {}).get("decided_by"),
         # Set when validity could not be decided, such as an unreadable verdict: the candidate was not judged.
         "review_error": evidence.get("validity", {}).get("controller_error"),
-        "evaluation": evidence.get("evaluation", "not_started"),
-        "metrics": evidence.get("metrics"),
-        "score": evidence.get("score"),
+        "evaluation": "incomplete" if evaluation == "completed" and not measured else evaluation,
+        # An average over unfinished evaluations is not a measurement, so it is never shown as one.
+        "metrics": evidence.get("metrics") if measured else None,
+        "score": evidence.get("score") if measured else None,
+        **({"evaluations": {"finished": finished, "scheduled": scheduled}} if scheduled and not measured else {}),
         "error": evidence.get("error"),
         **({"detail": detail} if detail else {}),
     }
@@ -519,8 +524,9 @@ def _pending(research: Research, candidate_id: str) -> bool:
     """Whether a re-evaluated candidate still needs work: it is unmeasured and was not judged invalid."""
     if candidate_id not in research.candidates:
         return True
-    if research.measured(candidate_id):
-        return False
+    if research.candidates[candidate_id]["status"] == "valid":
+        # A final completed=False result leaves nothing to do, although the candidate is not measured.
+        return research.evidence(candidate_id).get("evaluation") != "completed"
     return research.candidates[candidate_id]["status"] != "invalid" or research.review_failed(candidate_id)
 
 
@@ -670,7 +676,9 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
     Each researcher starts from the selected candidate and may submit one new
     candidate, or several in one session when the task's memory says so. Rerunning the command continues with whatever budget is left.
 
-    The baseline must be valid and fully measured. With ``rejected_baseline =
+    The baseline must be valid and fully measured: an evaluation returned with
+    ``completed=False`` stops the run, while a later candidate with one is only
+    left without a score. With ``rejected_baseline =
     "continue"`` under ``[review]``, a baseline the reviewer rejected is
     measured anyway, is never selected, and researchers start from it with
     the reviewer's reasons in ``/history``. A baseline that the task's
@@ -788,8 +796,8 @@ def _check_baseline(research: Research, measure_rejected: bool) -> None:
     """Raise unless researchers may start from the baseline."""
     if research.measured(BASELINE):
         return
-    measured = research.evidence(BASELINE).get("evaluation") == "completed"
-    if measure_rejected and measured and research.rejected_by_reviewer(BASELINE):
+    evidence = research.evidence(BASELINE)
+    if measure_rejected and fully_measured(evidence) and research.rejected_by_reviewer(BASELINE):
         return
     if research.review_failed(BASELINE):
         raise RuntimeError("The baseline's review could not finish, so no researcher was started. "
@@ -797,7 +805,15 @@ def _check_baseline(research: Research, measure_rejected: bool) -> None:
     if research.rejected_by_reviewer(BASELINE) and not measure_rejected:
         raise RuntimeError("The reviewer rejected the baseline, so no researcher was started. To measure it "
                            'anyway and let researchers fix it, write rejected_baseline = "continue" under [review]')
-    detail = _limit_error(research.evidence(BASELINE))
+    if evidence.get("evaluation") == "completed" and evidence.get("task_completed") is False:
+        finished, scheduled = evaluation_counts(evidence)
+        retry = "" if research.retry else "To have ARI retry such results, give the task a retry function. "
+        raise RuntimeError(
+            f"Only {finished} of the baseline's {scheduled} evaluations finished, so it has no score to compare with "
+            "and no researcher was started. ARI keeps a result returned with completed=False, so fix the cause and use "
+            f"a new output directory. {retry}To search without a measured baseline, write baseline = false in the "
+            "settings")
+    detail = _limit_error(evidence)
     raise RuntimeError("The baseline is not valid and fully measured, so no researcher was started"
                        + (f". {detail}. An opened run keeps its settings, so continue it with ari extend" if detail else ""))
 

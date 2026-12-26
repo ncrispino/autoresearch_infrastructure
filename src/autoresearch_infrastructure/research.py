@@ -33,7 +33,7 @@ from .api import (
 )
 from .file_limits import NO_LIMITS, FileLimits
 from .ledger import StartLedger, capacity, shown
-from .lifecycle import PAUSED, EvaluationLifecycle
+from .lifecycle import PAUSED, EvaluationLifecycle, fully_measured
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .review import LLMValidity, ReviewerExecutionError
 from .snapshots import record_snapshot
@@ -396,11 +396,9 @@ class Research(EvaluationLifecycle):
         return self.candidates[candidate_id]["evidence"].get(self.contract_hash, {})
 
     def measured(self, candidate_id: str) -> bool:
-        """Whether a saved candidate is valid and has every requested measurement."""
+        """Whether a saved candidate is valid and every requested measurement finished."""
         record = self.candidates.get(candidate_id)
-        return bool(record) and record["status"] == "valid" and (
-            self.evidence(candidate_id).get("evaluation") == "completed"
-        )
+        return bool(record) and record["status"] == "valid" and fully_measured(self.evidence(candidate_id))
 
     def review_failed(self, candidate_id: str) -> bool:
         """Whether the candidate's validity check could not finish, so it was never judged.
@@ -961,13 +959,20 @@ class Research(EvaluationLifecycle):
         self._save_state()
 
     def _score(self, evidence: dict, results: list[dict]) -> None:
-        """Average each metric over the complete repeats, then apply bounds and the objective."""
+        """Average each metric over the complete repeats, then apply bounds and the objective.
+
+        With a ``completed=False`` result among them there is no average and no score,
+        because the metrics of that result are placeholders.
+        """
+        if not all(result["completed"] for result in results):
+            evidence.update(metrics=None, task_completed=False, feasible=False, objective=None, score=None,
+                            constraint_failures=self._constraint_failures(evidence, None), objective_metrics=[])
+            return
         metrics = {m.name: mean(result["metrics"][m.name] for result in results) for m in self.metrics}
-        completed = all(result["completed"] for result in results)
         failures = self._constraint_failures(evidence, metrics)
         values = self.schema.decode(metrics)
         try:
-            score, key = self.objective.assess(values, completed)
+            score, key = self.objective.assess(values, True)
         except Exception as exc:
             score, key = None, None
             evidence.update(evaluation="incomplete", error=f"objective_error: {type(exc).__name__}: {exc}")
@@ -975,7 +980,7 @@ class Research(EvaluationLifecycle):
             key = None
         evidence.update(
             metrics=metrics,
-            task_completed=completed,
+            task_completed=True,
             feasible=key is not None,
             constraint_failures=failures,
             objective=list(key) if key is not None else None,
@@ -983,11 +988,12 @@ class Research(EvaluationLifecycle):
             objective_metrics=[m.name for m in self.metrics if m in values.reads] if score is not None else [],
         )
 
-    def _constraint_failures(self, evidence: dict, means: dict[str, float]) -> list[str]:
+    def _constraint_failures(self, evidence: dict, means: dict[str, float] | None) -> list[str]:
+        """The finished measurements that broke a bound. ``means`` is None when there are none to check."""
         failures = []
         for metric in self.metrics:
             if metric.bounds_scope == "mean":
-                measurements = [("mean", means[metric.name])]
+                measurements = [("mean", means[metric.name])] if means is not None else []
             else:
                 measurements = [
                     (
@@ -995,7 +1001,7 @@ class Research(EvaluationLifecycle):
                         cell["result"]["metrics"][metric.name],
                     )
                     for cell in evidence["cells"].values()
-                    if cell["status"] == "completed"
+                    if cell["status"] == "completed" and cell["result"]["completed"]
                 ]
             for label, value in measurements:
                 if metric.minimum is not None and value < metric.minimum:

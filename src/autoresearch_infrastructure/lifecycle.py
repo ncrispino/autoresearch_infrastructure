@@ -35,6 +35,22 @@ ATTEMPTS_USED = "evaluation_attempts_used"
 _MESSAGE_CHARACTERS = 2000
 
 
+def fully_measured(evidence: dict) -> bool:
+    """Whether every requested evaluation ended with a finished measurement, not a ``completed=False`` placeholder."""
+    return evidence.get("evaluation") == "completed" and evidence.get("task_completed") is not False
+
+
+def evaluation_counts(evidence: dict) -> tuple[int, int]:
+    """How many of a candidate's scheduled evaluations finished, and how many were scheduled."""
+    cells = [cell for cell in (evidence.get("cells") or {}).values() if isinstance(cell, dict)]
+    repeats = max(evidence.get("requested_total_repeats") or 0, evidence.get("total_repeats") or 0)
+    tasks = {*(evidence.get("evaluation_panel") or {}).get("tasks", ()), *(cell.get("task_id") for cell in cells)}
+    scheduled = len(tasks) * len({cell.get("condition") for cell in cells}) * repeats
+    finished = sum(cell.get("status") == "completed" and (cell.get("result") or {}).get("completed") is True
+                   for cell in cells if (cell.get("repeat") or 0) <= repeats)
+    return finished, scheduled
+
+
 class EvaluationLifecycle:
     retry = None  # a task's function deciding what follows an unfinished measurement
 

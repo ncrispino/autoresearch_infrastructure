@@ -337,7 +337,8 @@ summary.json   the outcome of the last run
 metric by candidate and shows how many proposals were valid. Select a candidate to
 see its proposal and verdict, its diff from its parent, its measurements, and
 transcripts of the agents' sessions. To keep or send one self-contained page, run `ari view <dir> --html <file>`.
-The page labels an unfinished evaluation as incomplete. It reserves “Limit
+A candidate with an unfinished evaluation has no score: the page and `summary.json` call it
+incomplete and say how many of its evaluations finished. The page reserves “Limit
 failed” for a completed measurement that violated a declared metric bound.
 
 Integrations can register any validated Harbor `Trajectory` with
