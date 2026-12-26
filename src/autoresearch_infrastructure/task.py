@@ -27,6 +27,7 @@ _LIMITS = {
     "parallel": "parallel_evaluations",
 }
 _TIMEOUTS = ("override_timeout_sec", "override_setup_timeout_sec", "max_timeout_sec")
+_RESEARCHER_ATTEMPTS = 3  # [researcher] max_attempts
 # [review] keys and their defaults. ``verdict_retries`` matches review.VERDICT_RETRIES.
 _REVIEW = {"verdict_retries": 2, "rejected_baseline": "stop", "trust_seed": False}
 
@@ -176,9 +177,10 @@ class RunSettings:
         ``evaluations`` defaults to ``"unlimited"``: counted, without a limit.
     ``[researcher]``
         The Harbor agent that proposes candidates. Leave it out to propose them
-        yourself. ``max_attempts`` is how many finished sessions one proposal may
-        take when they submit nothing; each retry can read the earlier ones.
-        Without it, a failed session is not carried into the next one.
+        yourself. ``max_attempts``, 3 by default, is how many finished sessions one
+        proposal may take when they submit nothing; each retry can read the
+        earlier ones. With 1 nothing is retried: a failed session leaves nothing
+        for the next one, and the run goes on.
     ``[reviewer]``
         The Harbor agent that judges each candidate against the instructions.
         It defaults to the researcher's agent. Write ``reviewer = false`` to turn
@@ -215,9 +217,8 @@ class RunSettings:
         options. See ``ari.Sandbox``.
 
     Agent starts follow from the limits: at most one reviewer start for each
-    candidate, and up to ``researcher_attempts`` starts for each possible
-    proposal except the baseline when configured. Without that setting,
-    researcher starts keep the legacy candidate-derived budget.
+    candidate, and up to ``researcher_attempts`` researcher starts for each
+    candidate except the baseline.
     """
 
     limits: Limits = Limits()
@@ -230,7 +231,7 @@ class RunSettings:
     probes: dict = field(default_factory=dict)
     files: FileLimits = FileLimits()
     debug: Debug = Debug()
-    researcher_attempts: int | None = None
+    researcher_attempts: int = _RESEARCHER_ATTEMPTS
 
     @classmethod
     def load(cls, path: Path) -> RunSettings:
@@ -248,15 +249,14 @@ class RunSettings:
         fields = {_LIMITS[name]: value for name, value in limits.items()}
         if "selection_repeats" in fields:
             fields["max_repeats"] = fields["selection_repeats"]
-        researcher_attempts = None
+        researcher_attempts = _RESEARCHER_ATTEMPTS
         researcher = None
         if "researcher" in data:
             raw_researcher = data["researcher"]
             if not isinstance(raw_researcher, dict):
                 raise ValueError("[researcher] must be a table of Harbor agent settings")
-            researcher_attempts = raw_researcher.get("max_attempts")
-            if (researcher_attempts is not None
-                    and (type(researcher_attempts) is not int or researcher_attempts < 1)):
+            researcher_attempts = raw_researcher.get("max_attempts", researcher_attempts)
+            if type(researcher_attempts) is not int or researcher_attempts < 1:
                 raise ValueError("[researcher] max_attempts must be a positive integer")
             researcher = _agent({key: value for key, value in raw_researcher.items()
                                  if key != "max_attempts"}, "researcher")
@@ -296,7 +296,7 @@ class RunSettings:
         """The most agent starts this run may make, by kind. A failed start still counts."""
         starts = {}
         if self.researcher:
-            starts["researcher"] = (self.limits.max_candidates - self.baseline) * (self.researcher_attempts or 1)
+            starts["researcher"] = (self.limits.max_candidates - self.baseline) * self.researcher_attempts
         if self.reviewer:
             starts["reviewer"] = self.limits.max_candidates
             if self.review["verdict_retries"]:

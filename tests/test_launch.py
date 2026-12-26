@@ -218,7 +218,7 @@ def test_the_reviewer_defaults_to_the_researchers_agent(example):
         assert summary["review"] == "the task's validity function, then a reviewer"
         # One review for every candidate, one researcher for every candidate after the baseline.
         assert summary["starts"] == {"researcher": 0, "reviewer": 0, "reviewer_retry": 0}
-        assert run.ledger.limits == {"researcher": 9, "reviewer": 10, "reviewer_retry": 20}
+        assert run.ledger.limits == {"researcher": 27, "reviewer": 10, "reviewer_retry": 20}
         assert research.validity.agent.name == "codex"
         assert research.validity.criteria == {"rule_1": "value.json holds one integer."}
 
@@ -250,7 +250,7 @@ def test_researchers_propose_from_the_selected_candidate_until_starts_run_out(ex
     run = launch.open_run(example.directory, settings, example.output, IMAGE)
     with run.research as research:
         summary = launch.run_researchers(run)
-        assert summary["status"] == "completed" and summary["stopped"] == "researcher starts used"
+        assert summary["status"] == "completed" and summary["stopped"] == "candidate limit reached"
         assert [row["metrics"]["error"] for row in summary["candidates"]] == [10, 6, 8, 1]
         # The second proposal was worse, so the third again started from the first.
         assert [item["parent_id"] for item in summary["proposals"]] == [
@@ -387,13 +387,24 @@ def research_with(example, candidates, attempts=None, *, output=None, extends=No
         return launch.run_researchers(run)
 
 
-def test_without_max_attempts_nothing_of_a_failed_session_is_carried_over(example, monkeypatch):
+def test_with_one_attempt_nothing_is_retried_or_carried_over(example, monkeypatch):
     seen = scripted_researcher(monkeypatch, ["fail", "exit", "lost", 7])
-    summary = research_with(example, 5)
+    summary = research_with(example, 5, 1)
     assert [item["status"] for item in summary["proposals"]] == ["failed", "completed", "failed", "completed"]
     assert all(mounts == ["/context", "/history"] and "previous-" not in prompt for prompt, mounts in seen)
     assert "retryable" not in summary["proposals"][0]
     assert not list(example.output.rglob("retry-logs")) and not list(example.output.rglob("failed-drafts"))
+
+
+def test_a_failed_session_is_retried_by_default(example, monkeypatch):
+    seen = scripted_researcher(monkeypatch, ["fail", "exit", 7, "fail", "fail", "fail"])
+    summary = research_with(example, 3)
+    assert [item["status"] for item in summary["proposals"]] == ["failed", "failed", "completed"] + ["failed"] * 3
+    assert "/previous-attempts/2" in seen[2][1] and "previous-" not in seen[3][0]
+    assert summary["status"] == "failed" and "3 of 3 allowed" in summary["error"]
+    # A researcher is told about its own files, never about the programs around it.
+    assert "is a fresh copy of your starting version" in seen[2][0]
+    assert not [word for prompt, _ in seen for word in ("controller", "Controller", "ARI") if word in prompt]
 
 
 @pytest.mark.parametrize("ending", ["stop", "lost"])
@@ -758,7 +769,7 @@ def test_an_ineligible_ceiling_score_does_not_stop_research(example, monkeypatch
     run = launch.open_run(example.directory, settings, example.output, IMAGE)
     with run.research:
         summary = launch.run_researchers(run)
-    assert summary["stopped"] == "researcher starts used"
+    assert summary["stopped"] == "candidate limit reached"
     assert summary["candidates"][1]["score"] == 1
     assert summary["selected"] == "candidate-0001"
     assert summary["starts"] == {"researcher": 2} and len(prompts) == 2

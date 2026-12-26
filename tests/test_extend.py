@@ -42,7 +42,7 @@ def task(run):
 def settings(directory, candidates, evaluations=None, name="run.toml"):
     path = directory / name
     path.write_text(f"reviewer = false\n[limits]\ncandidates = {candidates}\n"
-                    f"evaluations = {evaluations or candidates}\n[researcher]\n{AGENT}")
+                    f"evaluations = {evaluations or candidates}\n[researcher]\nmax_attempts = 1\n{AGENT}")
     return path
 
 
@@ -310,5 +310,5 @@ def test_an_extension_with_a_reviewer_reuses_verdicts_and_counts_review_starts(t
         summary = launch.run_researchers(child)
     assert len(reviews) == 3  # only the new candidate is reviewed
     assert summary["starts"] == {"researcher": 2, "reviewer": 3, "reviewer_retry": 0}
-    assert summary["start_limits"] == {"researcher": 2, "reviewer": 3, "reviewer_retry": 6}
+    assert summary["start_limits"] == {"researcher": 6, "reviewer": 3, "reviewer_retry": 6}
     assert [row["status"] for row in summary["candidates"]] == ["valid", "valid", "valid"]

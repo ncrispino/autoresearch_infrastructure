@@ -212,8 +212,9 @@ def test_extending_and_reevaluating_keep_the_way_a_run_started(example):
 def test_settings_that_need_a_baseline_are_refused_without_one():
     agent = {"name": "codex", "model_name": "openai/fixture"}
     parse = ari.RunSettings.parse
-    assert parse({"baseline": False, "researcher": agent}).starts["researcher"] == 10
-    assert parse({"researcher": agent}).starts["researcher"] == 9
+    assert parse({"baseline": False, "researcher": agent}).starts["researcher"] == 30
+    assert parse({"researcher": agent}).starts["researcher"] == 27
+    assert parse({"researcher": {**agent, "max_attempts": 1}}).starts["researcher"] == 9
     for review in ({"trust_seed": True}, {"rejected_baseline": "continue"}):
         with pytest.raises(ValueError, match="is about the baseline"):
             parse({"baseline": False, "researcher": agent, "review": review})

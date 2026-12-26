@@ -91,7 +91,7 @@ above them, `reviewer = false` and `baseline = false`:
 | Table | Contents |
 | --- | --- |
 | `[limits]` | How much the run may do. The keys are listed below. |
-| `[researcher]` | The Harbor agent that proposes candidates, as a Harbor `AgentConfig` table with a `model_name`. Optional `max_attempts`, a positive integer, is how many finished sessions one proposal may take. See [failed sessions](#commands). Leave the table out to propose candidates yourself with `ari record`. |
+| `[researcher]` | The Harbor agent that proposes candidates, as a Harbor `AgentConfig` table with a `model_name`. `max_attempts`, a positive integer, is how many finished sessions one proposal may take: 3 by default, and 1 for no retries. See [failed sessions](#commands). Leave the table out to propose candidates yourself with `ari record`. |
 | `[reviewer]` | The Harbor agent that judges each candidate against the task's instructions. Leave it out to use the researcher's agent. |
 | `[review]` | How review goes, when review is on. The keys are listed below. |
 | `[probes]` | How many times a researcher may use each of the task's probes before each submission. See [Probes](#probes). |
@@ -119,8 +119,8 @@ tables. Then the task's `validity` function alone decides validity. Settings tha
 running without a settings file.
 
 The limits also fix the agent starts: at most one reviewer start for each candidate, and
-up to `[researcher].max_attempts` researcher starts for each proposal after the
-baseline when configured (otherwise one per possible proposal across the run).
+up to `[researcher].max_attempts` researcher starts, 3 by default, for each candidate after the
+baseline.
 Verdict retries have
 their own `reviewer_retry` starts, `verdict_retries` for each candidate, so they
 never use a start meant for a later candidate. See
@@ -518,15 +518,16 @@ is left.
 
 A finished researcher trial that fails, or a clean exit without a candidate,
 can start a fresh researcher up to `[researcher].max_attempts` times for the
-same proposal when that setting is configured. Each retry's prompt names the earlier read-only logs under
+same proposal, 3 by default. Each retry's prompt names the earlier read-only logs under
 `/previous-attempts/1/`, `/previous-attempts/2/`, and the latest safe draft
 under `/previous-draft/` when one was saved. Logs stay as files rather than
 being inserted into the prompt. A start whose Harbor ending cannot be
 confirmed stops the run for inspection. It uses a start but is not one of the attempts,
 and running the command again continues, also after you stopped a run yourself. When every
 attempt ended without a candidate the run stops; `ari extend` with a larger `max_attempts` continues it.
-Without the setting, the next researcher sees nothing of a failed session. With it, a retry sees the earlier
-attempts at the same proposal whatever the task's `Memory` says. A submitted candidate ends that
+A retry sees the earlier attempts at the same proposal whatever the task's `Memory` says.
+With `max_attempts = 1` nothing is retried: the next researcher sees nothing of a failed session, and the
+run goes on after any ending. Use it when you compare researchers and each should get one try. A submitted candidate ends that
 proposal's retry chain even if its researcher later exits with an error.
 
 The first command to open a run directory writes `plan.json`: the settings, the
@@ -1097,7 +1098,7 @@ follow from the run settings:
 
 | Kind | Used by | Limit |
 | --- | --- | --- |
-| `researcher` | Each researcher start. | `candidates` minus one (or `candidates` with `baseline = false`), multiplied by `[researcher].max_attempts` when set. |
+| `researcher` | Each researcher start. | `candidates` minus one (or `candidates` with `baseline = false`), multiplied by `[researcher].max_attempts`, 3 by default. |
 | `reviewer` | Each review. | `candidates`, also with `trust_seed`, where the baseline uses none. |
 | `reviewer_retry` | Each extra start that fixes an unreadable verdict. | `candidates` times `verdict_retries`. |
 | `solver_trial` | Each Harbor trial that a Harbor evaluator runs. | Named by the task. |
@@ -1722,7 +1723,7 @@ ari.Task(..., memory=ari.Memory(history=3, conversations=2))
 | --- | --- | --- |
 | `history` | `"all"` (default), `"none"`, or `n` | Which earlier candidates appear under `/history`: all, none, or the `n` most recently recorded. |
 | `preload` | A directory | Earlier experiment records, such as another run's `history/`, shown under `/history/preloaded/`. They are copied into the run and sealed in the plan. They never become candidates, results or spent budget. |
-| `conversations` | `0` (default), `k`, or `"all"` | How much conversation carries over. What `k` counts depends on `conversation_mode`. |
+| `conversations` | `0` (default), `k`, or `"all"` | How much conversation carries over. A retry of a [failed session](#commands) can read that session either way. What `k` counts depends on `conversation_mode`. |
 | `conversation_mode` | `"files"` (default) or `"continue"` | `"files"`: every start is a fresh conversation that can read the conversations of the last `k` starts that saved one, as ATIF JSON under `/history/conversations/`. Starts are counted in time order, including failed starts and starts whose candidate was not selected. `"continue"`: one researcher session makes up to `k` proposals in a row, keeping its own conversation. See below. |
 | `log` | `False` (default) or `True` | Adds `/history/log.md`, a research log ARI writes from its own records before each start: every visible candidate's parent, hypothesis, mechanism, verdict and score. |
 | `summarize` | A function `(index) -> str` | Shown as `/history/summary.md`. It receives the visible `/history/index.json` content. It is trusted code: its identity goes into the plan and its output's hash into each start's record. |

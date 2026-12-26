@@ -55,7 +55,7 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
             rows += ("\n| `/history/preloaded/` | Read-only records from earlier experiments, for reference. "
                      "They are not candidates or results of this run. |")
         if start.log:
-            rows += ("\n| `/history/log.md` | A research log the controller writes from its records "
+            rows += ("\n| `/history/log.md` | A research log written from the saved records "
                      "before each start: every candidate shown, its idea, verdict and score. |")
         if start.summary:
             rows += "\n| `/history/summary.md` | A summary of the candidates shown, written for this run. |"
@@ -138,8 +138,8 @@ _ONE_SUBMISSION = """\
 - A reply containing `candidate_id` means your candidate was recorded. Stop
   there, even if it is invalid, its evaluation failed, or its score is poor.
   This attempt allows one submission.
-- The reply may say `evaluating`: your candidate is saved and the controller
-  finishes the evaluation without you. Stop there too, and do not wait for it."""
+- The reply may say `evaluating`: your candidate is saved and its
+  evaluation finishes without you. Stop there too, and do not wait for it."""
 _SEVERAL_SUBMISSIONS = """\
 - A reply containing `candidate_id` means your candidate was recorded, even if
   it is invalid, its evaluation failed, or its score is poor. In this session
@@ -222,9 +222,9 @@ class SubmissionRecorder:
         if not isinstance(arguments, dict) or arguments.get("candidate") != "workspace":
             raise ValueError("Submit a new workspace candidate; inspect saved history with native tools")
         if arguments.get("parent_id") not in (None, self.parent_id):
-            raise ValueError("Use the controller-selected parent")
+            raise ValueError("Every candidate starts from your starting version; leave out parent_id")
         if arguments.get("total_repeats", self.repeats) != self.repeats:
-            raise ValueError("Use the repeat count the controller set")
+            raise ValueError("The repeat count is already set; leave out total_repeats")
         proposal = arguments.get("proposal")
         if not isinstance(proposal, dict) or any(
             not isinstance(proposal.get(key), str) or not proposal[key].strip()
@@ -329,15 +329,15 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
             f"and `/previous-attempts/{number}/failure.json` for its ending."
             for number, _ in enumerate(previous, 1)
         )
-        prompt += ("\n\nEarlier researcher attempts for this same proposal ended without a "
-                   "candidate. Their saved logs are available as read-only files:\n"
+        prompt += ("\n\nEarlier attempts at this same proposal ended without a candidate. "
+                   "Their saved logs are available as read-only files:\n"
                    f"{paths}\nRead the relevant steps before continuing. Your editable candidate "
-                   "starts from the controller-selected parent, not from an earlier draft.\n")
+                   "is a fresh copy of your starting version. It does not include changes from earlier attempts.\n")
     if draft and draft.get("path"):
         draft_path = research.root / draft["path"]
         if digest(snapshot(draft_path)) != draft["sha256"]:
             raise ValueError(f"Saved failed researcher draft changed: {draft_path}")
-        prompt += ("The previous draft is read-only at `/previous-draft/`. Use its changes "
+        prompt += ("The latest attempt's draft is read-only at `/previous-draft/`. Use its changes "
                    "only if they are useful.\n")
     key = ledger.start("researcher", str(research.output))
     invocation = uuid4().hex

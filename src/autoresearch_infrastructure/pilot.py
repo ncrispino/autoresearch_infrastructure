@@ -111,7 +111,7 @@ class ProgramValidity(LLMValidity):
         except (ValueError, OSError) as exc:
             return Validity("invalid", (str(exc),))
         if context.candidate_hash == self.baseline_hash:
-            return Validity("valid", ("Exact controller-supplied baseline; package checks passed",))
+            return Validity("valid", ("Exact supplied baseline; package checks passed",))
         self.ledger.require_capacity({"reviewer": 1 + self.reserved_reviews})
         return super().__call__(candidate, context)
 

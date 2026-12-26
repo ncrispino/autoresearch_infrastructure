@@ -163,7 +163,7 @@ class Probes:
         source, data = _input(probe, name, input)
         with research._lock:
             if research._writer.closed:
-                raise ValueError("Research controller is closed")
+                raise ValueError("This experiment is closed")
             if research._recording:
                 raise ValueError("A candidate evaluation is already running")
             research._recording = True

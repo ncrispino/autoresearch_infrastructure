@@ -123,7 +123,7 @@ def test_the_stop_says_when_another_candidate_ranks_higher(search):
 def test_without_a_target_the_search_runs_to_its_limits(search):
     task = TASK.replace("target={MISSES: 0, GAIN: 0.75, DROP: 0.75}", "")
     summary = search.run(value(3, 0, 0), *(value(0, 0.9 + i / 100, 1) for i in range(4)), task=task)
-    assert summary["stopped"] == "researcher starts used" and "target_met" not in summary
+    assert summary["stopped"] == "candidate limit reached" and "target_met" not in summary
     assert "Target:" not in search.prompts[0]
 
 
