@@ -27,7 +27,14 @@ from .ledger import StartLedger, capacity
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .probes import Probes, limited
 from .research import BASELINE, SEED, DuplicateCandidateError, Research
-from .search import RESEARCHER_PROTOCOL, candidate_path, propose, researcher_starts, reset_candidate
+from .search import (
+    RESEARCHER_PROTOCOL,
+    candidate_path,
+    propose,
+    researcher_retry_history,
+    researcher_starts,
+    reset_candidate,
+)
 from .source_tree import python_tree_hash, snapshot, task_context_digest
 from .task import Run, RunSettings, Task, load_task
 
@@ -626,6 +633,13 @@ def record_workspace(run: OpenRun) -> dict:
     return run.save(run.summary("recorded" if measured else "not_measured", recorded=result["candidate_id"]))
 
 
+def _check_attempts(research: Research, parent: str, allowed: int | None) -> None:
+    used = 0 if allowed is None else len(researcher_retry_history(research, parent))
+    if allowed is not None and used >= allowed:
+        raise RuntimeError(f"No candidate was submitted in {used} of {allowed} allowed researcher attempts. "
+                           "To continue, use ari extend with a larger [researcher] max_attempts")
+
+
 def run_researchers(run: OpenRun, agent=None) -> dict:
     """Measure the baseline, then let researchers propose until a budget runs out.
 
@@ -666,6 +680,8 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                 research.record_candidate(total_repeats=repeats, proposal={"hypothesis": "Unchanged starting files"},
                                           measure_rejected=rejected)
             _check_baseline(research, rejected)
+        # An earlier command may have used them all, which also used up the starts.
+        _check_attempts(research, research.next_parent, settings.researcher_attempts)
         while (stopped := _exhausted(run, panel)) is None:
             parent = research.next_parent
             number = len(researcher_starts(research)) + 1
@@ -693,15 +709,22 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                 prompt = present_start(inputs, start)
                 if not isinstance(prompt, str) or not prompt.strip():
                     raise ValueError("A presenter must return the prompt text")
-                proposals.append({"parent_id": parent, **propose(
+                result = propose(
                     research, agent, prompt, parent_id=parent, repeats=repeats, ledger=ledger,
                     context=run.context, history=history or research.root / "history",
                     refresh=lambda: view(parent),  # rebuilds the view in place
                     retain=inputs.environment.workspace == "keep",
-                    probes=run.probes, debug=settings.debug, submissions=start.submissions, advance=advance, candidate=candidate_path(start),
+                    probes=run.probes, debug=settings.debug, submissions=start.submissions, advance=advance,
+                    candidate=candidate_path(start), carry_attempts=settings.researcher_attempts is not None,
                     record={**manifest, "presenter": _identity(run.task.presenter) or "default",
                             "environment": run.environment.prepared() if run.environment else None},
-                )})
+                )
+                proposals.append({"parent_id": parent, **result})
+                if settings.researcher_attempts is not None and not result["submitted"] and not result["retryable"]:
+                    raise RuntimeError(
+                        f"A researcher ended without a confirmed result ({result['error']}), so it was not retried. "
+                        f"Look at {result['evidence']}, then run the command again to start another researcher")
+                _check_attempts(research, parent, settings.researcher_attempts)
             finally:
                 memory_views.discard(history)
     except Exception as error:

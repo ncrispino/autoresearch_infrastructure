@@ -35,7 +35,7 @@ from .file_limits import NO_LIMITS, FileLimits
 from .ledger import StartLedger, capacity, shown
 from .lifecycle import EvaluationLifecycle
 from .persistence import digest, remove_tree, sha256_file, write_json
-from .review import LLMValidity
+from .review import LLMValidity, ReviewerExecutionError
 from .snapshots import record_snapshot
 from .source_tree import evaluation_evidence_digest, materialize, python_tree_hash, snapshot
 from .validity import ValidityVerdict, VerdictError
@@ -742,6 +742,15 @@ class Research(EvaluationLifecycle):
             ))
             controller_error = "VerdictError"
             review_error = {"code": exc.code, "detail": exc.detail, "tries": tries}
+        except ReviewerExecutionError as exc:
+            tries = getattr(exc, "tries", 1)
+            verdict = Validity("invalid", (
+                f"Validity reviewer failed after {tries} tries: {exc}. This candidate was not judged. "
+                "Recording it again reviews it again.",
+            ))
+            controller_error = "ReviewerExecutionError"
+            review_error = {"code": "reviewer_execution_failed", "detail": str(exc),
+                            "tries": tries}
         except Exception as exc:
             # A check that cannot finish never admits the candidate.
             verdict = Validity("invalid", (f"Validity failed: {type(exc).__name__}: {exc}",))
