@@ -150,7 +150,7 @@ tables:
 
 | Table | Holds |
 | --- | --- |
-| `[limits]` | `candidates`, `evaluations`, `repeats` and `parallel` |
+| `[limits]` | `candidates`, `evaluations`, `repeats`, `parallel` and `evaluation_attempts` |
 | `[researcher]` | The agent that proposes candidates |
 | `[reviewer]` | The agent that judges candidates. It defaults to the researcher's agent. |
 | `[files]` | How large saved and provided files may be. The defaults suit most tasks. |

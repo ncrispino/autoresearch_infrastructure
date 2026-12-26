@@ -872,6 +872,8 @@ def _trial_starts(output: Path, cells: dict, jobs: Path, warnings: list[str]) ->
                     "result": trial_start.get("result"),
                     "error": trial_start.get("error"),
                     **({"detail": trial_start["detail"]} if isinstance(trial_start.get("detail"), str) else {}),
+                    **{key: trial_start[key] for key in ("message", "decision", "decided_by", "retry_error")
+                       if isinstance(trial_start.get(key), str)},
                     "started_at": _timestamp(trial_start.get("started_at")),
                     "finished_at": _timestamp(trial_start.get("finished_at")),
                     "trajectory": observation,

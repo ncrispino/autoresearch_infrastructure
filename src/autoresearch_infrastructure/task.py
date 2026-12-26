@@ -25,6 +25,7 @@ _LIMITS = {
     "evaluations": "max_evaluations",
     "repeats": "selection_repeats",
     "parallel": "parallel_evaluations",
+    "evaluation_attempts": "evaluation_attempts",
 }
 _TIMEOUTS = ("override_timeout_sec", "override_setup_timeout_sec", "max_timeout_sec")
 _RESEARCHER_ATTEMPTS = 3  # [researcher] max_attempts
@@ -55,7 +56,7 @@ class Task:
         the starting files itself. The reviewer judges each rule. A ``Path``
         names a Markdown file to read.
 
-    Four optional parts refine these:
+    Five optional parts refine these:
 
     ``validity``
         ``(candidate, ValidityContext) -> Validity``. Rules that code can decide
@@ -77,6 +78,12 @@ class Task:
         An ``ari.ExpectedEvidence(files=32, file_mb=3.5)``: about what one
         evaluation saves. ``ari check`` compares it with the ``[files]`` limits
         and warns before anything is paid for. It limits nothing itself.
+
+    ``retry``
+        ``(EvaluationAttempt) -> "final" | "retry" | "pause"``. What follows an
+        evaluation attempt without a finished measurement. ARI keeps the attempts
+        and their limit, ``evaluation_attempts`` under ``[limits]``. A finished
+        measurement is always final, a zero included.
 
     Five more change what the researcher is given or where agents run. Their
     defaults reproduce the standard run:
@@ -130,6 +137,7 @@ class Task:
     instruction_split: dict | None = None
     probes: dict[str, Probe | Callable] = field(default_factory=dict)
     expected_evidence: ExpectedEvidence | None = None
+    retry: Callable | None = None
 
     def __post_init__(self):
         if isinstance(self.instructions, str):
@@ -174,6 +182,8 @@ class RunSettings:
     ``[limits]``
         ``candidates`` and ``evaluations`` this run may use, ``repeats`` of each
         case per candidate, and ``parallel`` evaluations at a time.
+        ``evaluation_attempts``, 1 by default, is how many attempts one evaluation
+        may take when the task's ``retry`` function calls its failures retryable.
         ``evaluations`` defaults to ``"unlimited"``: counted, without a limit.
     ``[researcher]``
         The Harbor agent that proposes candidates. Leave it out to propose them

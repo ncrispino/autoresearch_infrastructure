@@ -19,6 +19,7 @@ def main(argv=None):
         "check": "Open the task and settings and print the budget. Starts nothing.",
         "record": "Save the current workspace as a candidate, then review and evaluate it.",
         "run": "Measure the baseline, then start researchers until a budget runs out. May incur charges.",
+        "resolve": "Settle paused evaluations after looking at them, then run or record again. Starts nothing.",
         "extend": "Continue a finished run in a new output with larger limits. Starts nothing.",
         "prepare": "Build or resolve the task's Harbor environments and record their images. Starts no agent.",
         "import": "Start a new run that reviews and evaluates a finished run's candidates again. Starts nothing.",
@@ -32,6 +33,11 @@ def main(argv=None):
         command.add_argument("--reviewer-image", help="Immutable image ID for the reviewer only")
         command.add_argument("--json", action="store_true", help="Print one JSON summary and no progress display")
         command.set_defaults(source=None)
+        if name == "resolve":
+            command.add_argument("--as", dest="decision", choices=("retry", "final"), required=True,
+                                 help="retry: allow one more attempt. final: do not try it again")
+            command.add_argument("--evaluation", action="append",
+                                 help="A paused evaluation's name, as printed; repeatable. The default is all of them")
         if name in ("extend", "import"):
             command.add_argument("--from", dest="source", type=Path, required=True,
                                  help="The finished run directory to read; it is not modified")
@@ -165,7 +171,8 @@ def _task_command(args) -> int:
     directory = args.task if args.task.is_dir() else args.task.parent
     config = args.config or (directory / "run.toml" if (directory / "run.toml").is_file() else None)
     action = {"check": launch.check_run, "record": launch.record_workspace, "run": launch.run_researchers,
-              "extend": launch.check_run, "import": launch.check_run, "prepare": launch.prepare_run}[args.command]
+              "extend": launch.check_run, "import": launch.check_run, "prepare": launch.prepare_run,
+              "resolve": lambda run: launch.resolve_run(run, args.decision, args.evaluation)}[args.command]
     try:
         with TerminalProgress(enabled=not args.json) as progress:
             run = launch.open_run(args.task, config, args.output, args.image, progress=progress,
@@ -189,7 +196,7 @@ def _task_command(args) -> int:
         print(json.dumps(summary))
     else:
         _print(summary)
-    return 0 if summary["status"] in {"checked", "prepared", "recorded", "completed"} else 1
+    return 0 if summary["status"] in {"checked", "prepared", "recorded", "completed", "resolved"} else 1
 
 
 def _used(used: int, limit: int | str) -> str:
@@ -202,6 +209,10 @@ def _print(summary: dict) -> None:
     for row in summary["candidates"]:
         detail = row["metrics"] if row["metrics"] else "; ".join(row["reasons"]) or row.get("detail") or row["error"] or ""
         print(f"  {row['candidate_id']}  {row['status']:<8}  {row['evaluation']:<11}  {detail}")
+    for item in summary.get("paused_evaluations", ()):
+        why = ": ".join(filter(None, (item["error"] or item["status"], item["message"])))
+        print(f"Paused: {item['evaluation']}, attempt {item['attempt']} ({why}). Look at {item['path']}, then use "
+              "ari resolve --as retry or --as final")
     print("Selected:", summary["selected"])
     budget = summary["budget"]
     for name in ("candidates", "evaluations"):

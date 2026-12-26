@@ -130,7 +130,7 @@ def _outcome(research, cell: dict, target: Path, folder: PurePosixPath) -> dict:
         return {"completed": False, "metrics": None, "error": "not run"}
     # The controller appends attempts and stops at the first that completes, so the last one is its choice.
     attempt = attempts[-1]
-    result = attempt.get("result", {}) if attempt["status"] == "completed" else {}
+    result = attempt.get("result", {}) if attempt["status"] in ("completed", "incomplete") else {}
     completed = result.get("completed") is True
     outcome = {"completed": completed, "metrics": result["metrics"] if completed else None}
     if not completed:
@@ -178,7 +178,7 @@ def omitted_files(research) -> list[dict]:
     for candidate_id in research.candidates:
         for cell in research.evidence(candidate_id).get("cells", {}).values():
             for attempt in cell.get("trial_starts", [])[-1:]:
-                result = attempt.get("result", {}) if attempt["status"] == "completed" else {}
+                result = attempt.get("result", {}) if attempt["status"] in ("completed", "incomplete") else {}
                 if attempt["status"] != "started":
                     found += [{"candidate_id": candidate_id, "case": cell["task_id"], "repeat": cell["repeat"], **item}
                               for item in _chosen_files(research, attempt, result)[3]]
