@@ -174,12 +174,13 @@ run's limits, `ari extend` continues it in a new directory without re-running
 anything; see [Extend a finished run](reference.md#extend-a-finished-run).
 
 The limits count candidates and evaluations. Agent starts follow from them: one
-review for each candidate and one researcher for each candidate after the
-baseline. A failed start still counts. None of this caps tokens or cost, so
+review for each candidate and up to three researcher sessions for each candidate
+after the baseline. A failed start still counts. None of this caps tokens or cost, so
 also set the turn and token limits your agents support.
 
-Set `max_attempts` under `[researcher]`, for example to 3, to allow that many finished
-researcher sessions for one proposal. Without it, a failed session leaves nothing
+A researcher session that ends without a candidate is retried: `max_attempts` under
+`[researcher]`, 3 by default, is how many finished sessions one proposal may take.
+With `max_attempts = 1` nothing is retried: a failed session leaves nothing
 for the next one to read, and the run goes on while starts are left. A failed Harbor
 trial or a clean agent exit without a submission uses one attempt. The next
 session starts with fresh context and a copy of the selected parent. Its prompt

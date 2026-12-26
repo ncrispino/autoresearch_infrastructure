@@ -119,12 +119,12 @@ def _channel() -> tuple[str | None, str | None]:
         return _REQUESTS, None
     if Path(_SOCKET).exists():
         return None, _SOCKET
-    raise RuntimeError("No candidate controller is reachable from here")
+    raise RuntimeError("Candidates cannot be submitted from here: no connection was found")
 
 
 def _saved_reply(candidate_id: str) -> dict:
     return {"candidate_id": candidate_id, "status": "evaluating", "next": None,
-            "note": "Your candidate is saved, and the controller finishes its review and evaluation without you. "
+            "note": "Your candidate is saved, and its review and evaluation finish without you. "
                     "This was the session's one submission: stop now. Do not wait or poll for the result."}
 
 
@@ -146,10 +146,10 @@ def _call_controller(arguments: dict, name: str = "record_candidate", *, early: 
             except TimeoutError:
                 return _saved_reply(news["saved"])
     if not line or len(line) > 8_000_000:
-        raise RuntimeError("Candidate controller returned no bounded response")
+        raise RuntimeError("The reply to this request was empty or too large")
     value = json.loads(line)
     if not isinstance(value, dict):
-        raise RuntimeError("Candidate controller returned an invalid response")
+        raise RuntimeError("The reply to this request could not be read")
     return value
 
 
@@ -171,7 +171,7 @@ def _call_by_file(directory: Path, arguments: dict, tool: str, deadline: float |
     value = json.loads(reply.read_text(encoding="utf-8"))
     reply.unlink()
     if not isinstance(value, dict):
-        raise RuntimeError("Candidate controller returned an invalid response")
+        raise RuntimeError("The reply to this request could not be read")
     return value
 
 

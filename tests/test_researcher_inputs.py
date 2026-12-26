@@ -174,7 +174,7 @@ def test_no_history_with_preloaded_records_that_are_not_evidence(example, monkey
 
 def test_conversation_window_includes_failed_starts_in_time_order(example, monkeypatch):
     seen = fixture_agent(monkeypatch, fail_on=(2,))
-    five = f"reviewer = false\n[limits]\ncandidates = 5\nevaluations = 5\n[researcher]\n{AGENT}"
+    five = f"reviewer = false\n[limits]\ncandidates = 5\nevaluations = 5\n[researcher]\nmax_attempts = 1\n{AGENT}"
     summary, opened = run(example.make("memory=ari.Memory(conversations=2),", settings=five), example.output)
     assert summary["status"] == "completed"
     conversations = [[f for f in s.files if f.startswith("conversations/")] for s in seen]

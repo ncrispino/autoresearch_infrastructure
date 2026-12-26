@@ -633,9 +633,10 @@ def record_workspace(run: OpenRun) -> dict:
     return run.save(run.summary("recorded" if measured else "not_measured", recorded=result["candidate_id"]))
 
 
-def _check_attempts(research: Research, parent: str, allowed: int | None) -> None:
-    used = 0 if allowed is None else len(researcher_retry_history(research, parent))
-    if allowed is not None and used >= allowed:
+def _check_attempts(research: Research, parent: str, allowed: int) -> None:
+    """Stop when one proposal used every attempt. A single attempt means no retries, so the run then goes on."""
+    used = len(researcher_retry_history(research, parent)) if allowed > 1 else 0
+    if used and used >= allowed:
         raise RuntimeError(f"No candidate was submitted in {used} of {allowed} allowed researcher attempts. "
                            "To continue, use ari extend with a larger [researcher] max_attempts")
 
@@ -715,12 +716,12 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                     refresh=lambda: view(parent),  # rebuilds the view in place
                     retain=inputs.environment.workspace == "keep",
                     probes=run.probes, debug=settings.debug, submissions=start.submissions, advance=advance,
-                    candidate=candidate_path(start), carry_attempts=settings.researcher_attempts is not None,
+                    candidate=candidate_path(start), carry_attempts=settings.researcher_attempts > 1,
                     record={**manifest, "presenter": _identity(run.task.presenter) or "default",
                             "environment": run.environment.prepared() if run.environment else None},
                 )
                 proposals.append({"parent_id": parent, **result})
-                if settings.researcher_attempts is not None and not result["submitted"] and not result["retryable"]:
+                if settings.researcher_attempts > 1 and not result["submitted"] and not result["retryable"]:
                     raise RuntimeError(
                         f"A researcher ended without a confirmed result ({result['error']}), so it was not retried. "
                         f"Look at {result['evidence']}, then run the command again to start another researcher")

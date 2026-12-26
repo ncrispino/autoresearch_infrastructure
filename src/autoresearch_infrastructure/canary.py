@@ -48,7 +48,7 @@ class BaselineValidity:
         if snapshot(candidate) != BASELINE or context.candidate_hash != digest(BASELINE):
             return Validity("invalid", ("Canary admits only the exact trusted baseline",))
         validate_program(candidate, "benchmark-harness", harness=self.harness)
-        return Validity("valid", ("Exact controller-owned one-session baseline",))
+        return Validity("valid", ("Exact one-session baseline",))
 
 
 def prepare(plan_path, tasks_root, output, image, allocation_ledger=None):

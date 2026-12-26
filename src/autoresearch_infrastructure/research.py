@@ -606,7 +606,7 @@ class Research(EvaluationLifecycle):
             raise ValueError("This experiment evaluates all configured cases and repeats")
         with self._lock:
             if self._writer.closed:
-                raise ValueError("Research controller is closed")
+                raise ValueError("This experiment is closed")
             if self._recording:
                 raise ValueError("A candidate evaluation is already running")
             self._recording = True

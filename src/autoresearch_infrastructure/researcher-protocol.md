@@ -36,12 +36,12 @@ PY
 python /opt/autoresearch/mcp_proxy.py --call /tmp/proposal.json
 ```
 
-The controller already knows your starting version and runs $repeats repeat(s)
-per case. It saves your files, checks validity and runs the evaluation. Wait
+Your starting version and the number of repeats, $repeats per case, are already
+set. Submitting saves your files, checks validity and runs the evaluation. Wait
 for the reply; it can take several minutes.
 
 $after_recording
 - If the request was rejected before recording, fix the request and retry. Files
   identical to an earlier candidate's are rejected this way and cost nothing.
-- If the connection breaks after you send the request, stop. The controller may
-  still be evaluating your candidate, so do not send it again.
+- If the connection breaks after you send the request, stop. Your candidate may
+  still be under evaluation, so do not send it again.
