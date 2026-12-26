@@ -196,6 +196,11 @@ verdict or a confirmed terminal job failure. Those starts share the same
 `reviewer_retry` allocation. If all attempts fail, the candidate is marked
 not judged and is not evaluated. Ambiguous starts are not retried automatically.
 
+A failed evaluation is not retried unless the task says so: its `retry` function calls
+each failure final, retryable or uncertain, and `evaluation_attempts` under `[limits]` caps the
+attempts. A finished score is always final, and an uncertain one pauses the run. See
+[Retry failed evaluations](reference.md#retry-failed-evaluations).
+
 To grade your own edits with no agent and no model, use settings without a
 researcher: `ari record examples/curve-fitting --config examples/curve-fitting/local.toml --output runs/mine`.
 That needs only Docker.

@@ -33,7 +33,7 @@ from .api import (
 )
 from .file_limits import NO_LIMITS, FileLimits
 from .ledger import StartLedger, capacity, shown
-from .lifecycle import EvaluationLifecycle
+from .lifecycle import PAUSED, EvaluationLifecycle
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .review import LLMValidity, ReviewerExecutionError
 from .snapshots import record_snapshot
@@ -89,6 +89,10 @@ class Research(EvaluationLifecycle):
     refused, and a candidate recorded without a parent has the parent ``"seed"``.
 
     ``files`` bounds what one evaluation may save; see ``ari.FileLimits``.
+
+    ``retry`` decides what follows an evaluation attempt without a finished
+    measurement: ``(EvaluationAttempt) -> "final" | "retry" | "pause"``. A
+    finished measurement is final whatever it scored, so it is never asked about.
     """
 
     SCHEMA = "autoresearch_infrastructure-1"
@@ -110,7 +114,14 @@ class Research(EvaluationLifecycle):
         extends: Path | None = None,
         baseline: bool = True,
         files: FileLimits = FileLimits(),
+        retry: Callable | None = None,
     ):
+        if retry is not None and not callable(retry):
+            raise ValueError("retry must be a function of an EvaluationAttempt or None")
+        if retry is None and limits.evaluation_attempts > 1:
+            raise ValueError("evaluation_attempts above 1 needs the task's retry function, which says "
+                             "which failures may be tried again")
+        self.retry = retry
         if type(baseline) is not bool:
             raise ValueError("baseline must be true or false")
         if progress is not None and not callable(progress):
@@ -165,6 +176,7 @@ class Research(EvaluationLifecycle):
             "conditions": conditions,
             "evaluator": code_identity(evaluator),
             "validity": code_identity(validity),
+            **({} if retry is None else {"retry": code_identity(retry)}),
             "runtime": python_tree_hash(Path(__file__).parent),
             "python": sys.version,
         }
@@ -406,6 +418,56 @@ class Research(EvaluationLifecycle):
         validity = self.evidence(candidate_id).get("validity", {})
         return validity.get("verdict") == "invalid" and validity.get("decided_by") == "reviewer" and (
             not validity.get("controller_error"))
+
+    def unfinished(self) -> list[str]:
+        """Valid candidates whose evaluation can still go on or is paused, in order."""
+        return [candidate_id for candidate_id, record in self.candidates.items()
+                if record["status"] == "valid" and self.evidence(candidate_id).get("cells")
+                and self.evidence(candidate_id).get("evaluation") != "completed"]
+
+    def paused_evaluations(self) -> list[dict]:
+        """Evaluations that wait for a decision, because the task could not tell whether another try is safe."""
+        return [
+            {"evaluation": f"{candidate_id}/{key}", "attempt": start["number"], "status": start["status"],
+             "error": start.get("error"), "message": start.get("retry_error") or start.get("message"),
+             "path": str((self.output / start["result_path"]).parent)}
+            for candidate_id in self.candidates
+            for key, cell in self.evidence(candidate_id).get("cells", {}).items()
+            if cell["status"] != "completed" and cell["trial_starts"]
+            for start in cell["trial_starts"][-1:]
+            if start.get("decision") == "pause"
+        ]
+
+    def resolve_paused(self, decision: str, evaluations: list[str] | None = None) -> list[str]:
+        """Settle paused evaluations as a person who looked at them. Starts nothing.
+
+        ``"retry"`` allows one more attempt, whatever ``evaluation_attempts``
+        says. ``"final"`` keeps the outcome, so the evaluation is not tried again.
+        ``evaluations`` are names from ``paused_evaluations()``; the default is all of them.
+        """
+        self._require_owner()
+        if decision not in ("retry", "final"):
+            raise ValueError('A paused evaluation is settled as "retry" or "final"')
+        with self._lock:
+            if self._writer.closed or self._recording:
+                raise ValueError("This experiment is closed or evaluating")
+            paused = [item["evaluation"] for item in self.paused_evaluations()]
+            chosen = paused if evaluations is None else list(dict.fromkeys(evaluations))
+            unknown = sorted(set(chosen) - set(paused))
+            if unknown or not chosen:
+                raise ValueError(f"Not paused: {', '.join(unknown)}" if unknown else "No evaluation is paused")
+            for name in chosen:
+                candidate_id, key = name.split("/", 1)
+                evidence = self.evidence(candidate_id)
+                cell = evidence["cells"][key]
+                self._decide(cell, cell["trial_starts"][-1], decision, "person", self.contract_hash)
+            for candidate_id in {name.split("/", 1)[0] for name in chosen}:
+                evidence = self.evidence(candidate_id)
+                if evidence.get("error") == PAUSED and not any(
+                        item["evaluation"].startswith(f"{candidate_id}/") for item in self.paused_evaluations()):
+                    evidence["error"] = "evaluation_resolved"  # until the next command goes on with it
+            self._save_state()
+        return chosen
 
     def candidate_files(self, candidate_id: str) -> Path:
         """The read-only snapshot of a saved candidate, or of ``"seed"``, checked against its hash."""
@@ -1023,7 +1085,7 @@ class Research(EvaluationLifecycle):
         if ".." in relative.parts:
             return None
         artifacts = relative.parent / "artifacts"
-        result = attempt.get("result", {}) if attempt.get("status") == "completed" else {}
+        result = attempt.get("result", {}) if attempt.get("status") in ("completed", "incomplete") else {}
         paths = {"result": relative.as_posix(), "artifacts": artifacts.as_posix()}
         trajectory = result.get("trajectory", {}).get("path")
         if isinstance(trajectory, str) and trajectory.startswith("/history/"):

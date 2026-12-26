@@ -1,7 +1,16 @@
 """Optimization experiments over saved candidates, with checked validity and measured results."""
 
 from . import bases, transforms
-from .api import Evaluation, EvaluationContext, Limits, Metric, Objective, Validity, ValidityContext
+from .api import (
+    Evaluation,
+    EvaluationAttempt,
+    EvaluationContext,
+    Limits,
+    Metric,
+    Objective,
+    Validity,
+    ValidityContext,
+)
 from .coding_agent import CodingAgent
 from .continuations import (
     AgentContinuationAdapter,
@@ -34,6 +43,7 @@ __all__ = [
     "Environment",
     "Evaluation",
     "EvaluationArtifact",
+    "EvaluationAttempt",
     "Instructions",
     "EvaluationContext",
     "EnvironmentContinuationAdapter",

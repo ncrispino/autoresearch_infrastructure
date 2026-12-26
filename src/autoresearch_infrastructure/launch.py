@@ -88,6 +88,9 @@ class OpenRun:
         warnings = file_warnings(self)
         if warnings:
             summary["warnings"] = warnings
+        paused = research.paused_evaluations()
+        if paused:
+            summary["paused_evaluations"] = paused
         if self.settings.debug.workspace:
             summary["workspace_debugging"] = workspace_debug.summary(research)
         if self.replay is not None:
@@ -379,6 +382,7 @@ class _Opening:
             extends=source / "research" if source else None,
             baseline=settings.baseline,
             files=settings.files,
+            retry=task.retry,
         )
         return OpenRun(task, settings, research, output, self.image, ledger, inputs,
                        prepared["environment"], prepared["review-environment"], replay, self.replayed,
@@ -630,7 +634,26 @@ def record_workspace(run: OpenRun) -> dict:
             raise
         result = run.research.record_candidate(duplicate.candidate_id, total_repeats=repeats)
     measured = run.research.measured(result["candidate_id"])
-    return run.save(run.summary("recorded" if measured else "not_measured", recorded=result["candidate_id"]))
+    paused = any(item["evaluation"].startswith(result["candidate_id"] + "/")
+                 for item in run.research.paused_evaluations())
+    return run.save(run.summary("recorded" if measured else "paused" if paused else "not_measured",
+                                recorded=result["candidate_id"]))
+
+
+def resolve_run(run: OpenRun, decision: str, evaluations: list[str] | None = None) -> dict:
+    """Settle paused evaluations by hand: ``"retry"`` or ``"final"``. Starts nothing; ``run`` or ``record`` goes on."""
+    resolved = run.research.resolve_paused(decision, evaluations)
+    return run.save(run.summary("resolved", resolved=resolved))
+
+
+def _finish_evaluations(run: OpenRun) -> None:
+    """Go on with evaluations an earlier command left paused or interrupted. Only for tasks that decide retries."""
+    if run.task.retry is None:
+        return
+    for candidate_id in run.research.unfinished():
+        if run.settings.baseline and candidate_id == BASELINE:
+            continue  # the caller just did
+        run.research.record_candidate(candidate_id, total_repeats=run.settings.repeats)
 
 
 def _check_attempts(research: Research, parent: str, allowed: int) -> None:
@@ -680,7 +703,9 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
             else:
                 research.record_candidate(total_repeats=repeats, proposal={"hypothesis": "Unchanged starting files"},
                                           measure_rejected=rejected)
-            _check_baseline(research, rejected)
+            if not research.paused_evaluations():
+                _check_baseline(research, rejected)
+        _finish_evaluations(run)
         # An earlier command may have used them all, which also used up the starts.
         _check_attempts(research, research.next_parent, settings.researcher_attempts)
         while (stopped := _exhausted(run, panel)) is None:
@@ -730,7 +755,8 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                 memory_views.discard(history)
     except Exception as error:
         failure = f"{type(error).__name__}: {error}"
-    summary = run.summary("failed" if failure else "completed", proposals=proposals)
+    status = "failed" if failure else "paused" if research.paused_evaluations() else "completed"
+    summary = run.summary(status, proposals=proposals)
     if failure:
         summary["error"] = failure
     else:
@@ -794,13 +820,17 @@ def _target_met(run: OpenRun) -> str | None:
 def _exhausted(run: OpenRun, panel: int, starting: bool = True) -> str | None:
     """Say why no other proposal should be made, or None when one more fits.
 
-    That is a selected candidate at the objective's ``score_ceiling``, any
+    That is a paused evaluation, a selected candidate at the objective's ``score_ceiling``, any
     candidate that meets its ``target``, or a used budget.
 
     ``starting=False`` asks about another proposal within a session that is
     already running, which needs no further researcher start.
     """
     research, ledger = run.research, run.ledger
+    paused = research.paused_evaluations()
+    if paused:
+        return (f"{len(paused)} evaluation{'s' if len(paused) > 1 else ''} paused, because another attempt could "
+                "repeat work that is still running or already done")
     ceiling, selected = research.objective.score_ceiling, research.selected
     if ceiling is not None and selected is not None and _complete(run, selected):
         score = research.evidence(selected).get("score")

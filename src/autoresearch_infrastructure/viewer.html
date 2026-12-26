@@ -2090,9 +2090,13 @@
         completionLabel(s), "Attempts", traced && "Trace"].filter(Boolean);
       const wrap = build("div", "", table(heads, e.cells.map(cell => {
         const [key, mark] = { completed: ["", "✓"], failed: ["invalid", "✕"] }[cell.status] || ["unreviewed", "○"];
-        const last = cell.trial_starts.at(-1), problem = cell.status !== "completed" && (last?.detail || last?.error), metrics = cell.result?.metrics;
+        const last = cell.trial_starts.at(-1), metrics = cell.result?.metrics;
         const sha = traceOf(cell)?.sha256, view = sha && build("button", "linkish", "View trace");
         if (view) { view.onclick = () => openTrace(sha); view.ariaLabel = "View trace of " + cell.key; }
+        const why = last?.detail || last?.retry_error || last?.message || last?.error || (last && words(last.status));
+        // Only a task that decides retries has decisions; then say why the last attempt was not enough.
+        const problem = cell.status !== "completed" && (last?.decision ? (last.decision === "pause" ? "Paused: " : "") + why
+          : last?.detail || last?.error);
         return [cell.task, ...(several ? [cell.condition] : []), cell.repeat,
           ...(wide ? names.map(name => build("span", "", numberText(metrics?.[name]),
             outside(name, metrics?.[name]) && build("span", "sub limit", "! outside the limit"))) : [metricList(metrics)]),

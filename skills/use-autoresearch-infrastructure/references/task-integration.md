@@ -71,6 +71,13 @@ Decide how it ends in each situation:
 | The candidate was measured, however badly it did | Return an `ari.Evaluation` | A completed measurement. A wrong answer is a low score. |
 | The measurement could not be made | Raise an exception | An incomplete evaluation with no score. The candidate cannot be selected. |
 
+ARI tries each evaluation once. If some failures are flukes, such as a rate limit, give the
+task a `retry` function that returns `"final"`, `"retry"` or `"pause"`, and set
+`evaluation_attempts` under `[limits]`. Return `"pause"` when the work may still be
+running, so that ARI never starts a duplicate; a person then settles it with `ari resolve`.
+Do not retry a timeout that a slow candidate can cause. See
+"Retry failed evaluations" in `reference.md`.
+
 ARI never imports or runs candidate files. If your evaluator executes candidate
 code, it must isolate that execution itself, for example in a container. Parsing
 a candidate's JSON on the host, as the packing evaluator does, is safe. A Harbor
