@@ -377,7 +377,10 @@
       .candidate-table td[data-name] { font-size: 13px; }
       .candidate-table td .state { white-space: normal; }
       .candidate-table td[data-name]:nth-child(3n) { grid-column: 2; }
-      .candidate-table td[data-name="Status"]:has(.sub) { grid-column: 2 / -1; }
+      /* A status with a reason takes the whole line, so the cells after it start one place later. */
+      .candidate-table tr:has(td[data-name="Status"] .sub) td[data-name]:nth-child(3n) { grid-column: auto; }
+      .candidate-table tr:has(td[data-name="Status"] .sub) td[data-name]:nth-child(3n + 1) { grid-column: 2; }
+      .candidate-table tr:has(td[data-name="Status"] .sub) td[data-name="Status"]:nth-child(3n) { grid-column: 2 / -1; }
       .candidate-table td[data-name]::before {
         content: attr(data-name); display: block; font-size: var(--small); color: var(--muted);
       }
