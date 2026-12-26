@@ -31,6 +31,7 @@ from .api import (
     _private_artifacts_path,
     code_identity,
 )
+from .file_limits import NO_LIMITS, FileLimits
 from .ledger import StartLedger, capacity, shown
 from .lifecycle import EvaluationLifecycle
 from .persistence import digest, remove_tree, sha256_file, write_json
@@ -86,6 +87,8 @@ class Research(EvaluationLifecycle):
     ``baseline=False`` says that the starting files are an unscored template, not
     a solution to measure. They are never a candidate: recording them unedited is
     refused, and a candidate recorded without a parent has the parent ``"seed"``.
+
+    ``files`` bounds what one evaluation may save; see ``ari.FileLimits``.
     """
 
     SCHEMA = "autoresearch_infrastructure-1"
@@ -106,6 +109,7 @@ class Research(EvaluationLifecycle):
         progress: Callable[[dict], None] | None = None,
         extends: Path | None = None,
         baseline: bool = True,
+        files: FileLimits = FileLimits(),
     ):
         if type(baseline) is not bool:
             raise ValueError("baseline must be true or false")
@@ -134,7 +138,8 @@ class Research(EvaluationLifecycle):
         self.output = Path(output).resolve()
         self.root = self.output / "sessions" / _SESSION
         self.state_path = self.output / "state.json"
-        self.evaluator = FunctionEvaluator(evaluator, self.schema)
+        self.files = files  # allocation, like the limits: not part of the contract below
+        self.evaluator = FunctionEvaluator(evaluator, self.schema, files)
         self._display = _Display(progress)
         self._lock = threading.RLock()
         self._owner_pid = os.getpid()
@@ -301,7 +306,9 @@ class Research(EvaluationLifecycle):
                 continue
             target = self.output / item.name
             if item.is_dir() and not item.is_symlink():
-                shutil.copytree(item, target, symlinks=True)
+                # What debugging saved about the source's rounds stays with the source.
+                shutil.copytree(item, target, symlinks=True, ignore=lambda folder, _: (
+                    {"debug"} if Path(folder) == source / "sessions" / _SESSION else set()))
             else:
                 shutil.copy2(item, target, follow_symlinks=False)
         state["config"] = self._allocation()
@@ -575,6 +582,7 @@ class Research(EvaluationLifecycle):
         session_id=_SESSION,
         measure_rejected=False,
         allow_duplicate=False,
+        on_saved=None,
     ) -> dict:
         """Save the workspace as a new candidate, or add repeats to a saved one.
 
@@ -587,6 +595,9 @@ class Research(EvaluationLifecycle):
         rejected it. It stays invalid and is never selected. A candidate that a
         validity function rejected, or whose review could not finish, is still
         not evaluated.
+
+        ``on_saved`` is called with a new candidate's ID once its files are saved,
+        before its review and evaluation.
         """
         self._require_owner()
         if type(total_repeats) is not int or not 1 <= total_repeats <= self.config.max_repeats:
@@ -602,7 +613,7 @@ class Research(EvaluationLifecycle):
             self._display.start_panel()
             try:
                 result = self._record(session_id, candidate, total_repeats, parent_id, proposal, measure_rejected,
-                                      allow_duplicate)
+                                      allow_duplicate, on_saved)
                 self._notify(_final_stage(result), measured=result["evidence"])
                 return result
             except BaseException:
@@ -612,10 +623,12 @@ class Research(EvaluationLifecycle):
                 self._recording = False
 
     def _record(self, session_id, candidate, repeats, parent_id, proposal, measure_rejected=False,
-                allow_duplicate=False):
+                allow_duplicate=False, on_saved=None):
         session = self._session(session_id)
         if candidate == "workspace":
             candidate = self._save_workspace(session, parent_id, proposal, allow_duplicate)
+            if on_saved is not None:
+                on_saved(candidate)
         elif parent_id is not None or proposal is not None:
             raise ValueError("Saved candidate requests omit parent_id and proposal")
         elif candidate not in session["candidates"]:
@@ -832,7 +845,8 @@ class Research(EvaluationLifecycle):
             candidate_root = next(p for p in path.parents if p.name.startswith("candidate-"))
             if digest(snapshot(candidate_root / "snapshot")) != result["candidate_hash"]:
                 return None
-            if (evaluation_evidence_digest(path.parent / "artifacts", cells=1)
+            # Sealed under the limits of the run that made it, so only its hash is checked here.
+            if (evaluation_evidence_digest(path.parent / "artifacts", limits=NO_LIMITS)
                     != result["artifacts_sha256"]):
                 return None
             private_digest = result.get("private_artifacts_sha256")
@@ -840,7 +854,7 @@ class Research(EvaluationLifecycle):
                 if (
                     not isinstance(private_digest, str)
                     or evaluation_evidence_digest(
-                        _private_artifacts_path(path), cells=1) != private_digest
+                        _private_artifacts_path(path), limits=NO_LIMITS) != private_digest
                 ):
                     return None
             if "trajectory" in result:

@@ -12,6 +12,7 @@ import pytest
 
 import autoresearch_infrastructure as ari
 from autoresearch_infrastructure import cli, launch, mcp_proxy
+from autoresearch_infrastructure.search import SubmissionRecorder
 from autoresearch_infrastructure.tool_server import CandidateToolServer
 from autoresearch_infrastructure.viewer import build_index
 
@@ -335,3 +336,47 @@ def test_the_client_offers_probes_and_sends_the_input_files_contents(tmp_path, s
     for path, message in (("missing.json", "No input file"), ("probes", "No input file"), ("big", "at most 1000000")):
         assert message in json.dumps(call({"probe": "ask", "input_path": path})[-1])
     assert len(recorder.calls) == 1
+
+
+def test_a_client_hears_that_its_candidate_is_saved_before_it_is_evaluated(tmp_path):
+    (tmp_path / "seed").mkdir()
+    (tmp_path / "seed/a.txt").write_text("a")
+    quality, order = ari.Metric("quality"), []
+
+    def evaluate(candidate, context):
+        order.append("evaluated")
+        return ari.Evaluation({quality: 1})
+
+    with ari.Research(tmp_path / "run", seed=tmp_path / "seed", objective=quality, evaluation_config={},
+                      evaluator=evaluate, validity=lambda c, x: ari.Validity()) as run:
+        recorder = SubmissionRecorder(run, None, 1)
+        submission = {"candidate": "workspace", "proposal": {"hypothesis": "h", "mechanism": "m"}}
+
+        def saved(candidate):
+            order.append((candidate, (run.root / "history/candidates" / candidate / "snapshot/a.txt").read_text()))
+
+        assert recorder.waits is False and SubmissionRecorder(run, None, 1, limit=3).waits is True
+        recorder.dispatch_record_candidate("research", submission, on_saved=saved)
+        assert order == [("candidate-0001", "a"), "evaluated"]
+        with pytest.raises(ValueError, match="already submitted"):
+            recorder.dispatch_record_candidate("research", submission, on_saved=saved)
+
+
+@pytest.mark.parametrize("save", ['(context.artifacts / "holdout.json").write_text("x" * 5_000)',
+                                  '(context.private_artifacts / "holdout.json").symlink_to("/etc/hostname")'])
+def test_a_probe_that_saves_too_much_does_not_name_the_file_to_the_researcher(tmp_path, save):
+    (tmp_path / "seed").mkdir()
+    (tmp_path / "seed/value").write_text("1")
+    metric = ari.Metric("m")
+
+    def run(candidate, context):
+        exec(save)
+        return {"ok": True}
+
+    with ari.Research(tmp_path / "run", seed=tmp_path / "seed", objective=metric, evaluator=run,
+                      validity=lambda path, context: ari.Validity(), evaluation_config={},
+                      files=ari.FileLimits(evidence_file_mb=0.001)) as research:
+        probes = ari.Probes(research, {"quick": ari.Probe(run, "Quick.")})
+        with pytest.raises(ValueError, match="it saved files that are too large|a private file") as caught:
+            probes.run("quick")
+        assert "holdout" not in str(caught.value)

@@ -13,7 +13,7 @@ Copy the run settings of the closest example:
 [sum-instructions/run.toml](../../../examples/sum-instructions/run.toml) and
 [sum-harness/run.toml](../../../examples/sum-harness/run.toml) (with a solver).
 
-Run settings have four tables:
+Run settings have these tables:
 
 | Table | Holds |
 | --- | --- |
@@ -21,6 +21,8 @@ Run settings have four tables:
 | `[researcher]` | The agent that proposes candidates. Leave it out to propose them yourself with `ari record`. |
 | `[reviewer]` | The agent that judges each candidate against the task's instructions |
 | `[probes]` | How often a researcher may use each of the task's probes before each submission |
+| `[files]` | How large saved and provided files may be; see the [file-budget checklist](workspace.md#file-budget-checklist) |
+| `[debug]` | `workspace = true` saves each researcher's files at the start and end of its round |
 | `[task]` | Values the task reads, such as the solver in `[task.solver]` |
 | `[sandbox]` | Where containers run instead of local Docker, such as `type = "modal"` |
 
@@ -70,7 +72,7 @@ instructions, after the task's validity function if it has one.
   ATIF trajectories. `codex`, `claude-code` and `terminus-2` qualify.
 - `kwargs` holds the agent's own options. An unknown option is refused when the
   run opens, before any start.
-- The researcher submits a candidate and then waits while ARI reviews and
+- Most researchers submit a candidate and then wait while ARI reviews and
   evaluates it. Set its timeout long enough to cover that wait. The default is
   the task's own limit, such as a Harbor task's `[agent] timeout_sec`, or else
   600 seconds; the most is 86400, for one session that makes every proposal.
@@ -78,7 +80,11 @@ instructions, after the task's validity function if it has one.
 - The agent's own client also limits how long one tool call may take. For
   Codex, ARI sets the submission tool's `tool_timeout_sec` to the researcher's
   timeout, in the `config` it passes to Codex, so a long review and grading does
-  not end the session. Other agents keep their client's limit. If the
+  not end the session. Mini-SWE and Terminus-2 submit from the shell: with one
+  candidate per session, the submission returns once the candidate is saved, and ARI
+  evaluates it after the session. With several candidates or probes, ARI raises
+  Mini-SWE's limit for one command to the researcher's timeout, and Terminus-2 checks
+  about once a minute. Other agents keep their client's limit. If the
   connection breaks anyway, ARI still finishes and saves the candidate, and the
   next start continues from it.
 

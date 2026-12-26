@@ -23,6 +23,7 @@ from uuid import uuid4
 
 from . import history_view
 from .api import Evaluation, EvaluationContext, Metric, _number, _published, code_identity
+from .file_limits import FileLimitError
 from .persistence import digest, remove_tree, sha256_file, write_bytes, write_json
 from .source_tree import evaluation_evidence_digest, materialize, snapshot
 
@@ -230,15 +231,18 @@ class Probes:
                 raise ValueError("The probe changed the files it was given")
             result, metadata, chosen = _result(value, context.artifacts)
             record.update(
-                artifacts_sha256=evaluation_evidence_digest(context.artifacts, cells=1),
-                private_artifacts_sha256=evaluation_evidence_digest(context.private_artifacts, cells=1),
+                artifacts_sha256=evaluation_evidence_digest(context.artifacts, limits=research.files),
+                private_artifacts_sha256=evaluation_evidence_digest(context.private_artifacts,
+                                                                    limits=research.files, private=True),
                 metadata=metadata)
             shown = {"probe_id": probe_id, "probe": name, "result": result}
             self._publish(work, {**shown, "candidate_hash": candidate_hash, "input": record["input"]}, chosen)
             record.update(status="completed", finished_at=time.time(), result=result)
         except Exception as error:
             record.update(status="failed", finished_at=time.time(), error=_text(error))
-            raise ProbeError(f"The probe failed: {record['error']}") from error
+            # A limit error is for the user and may name a file the probe did not publish.
+            shown_error = "it saved files that are too large" if isinstance(error, FileLimitError) else record["error"]
+            raise ProbeError(f"The probe failed: {shown_error}") from error
         except BaseException:
             record.update(status="interrupted", finished_at=time.time())
             raise
@@ -257,7 +261,7 @@ class Probes:
         for file, size in history_view._regular_files(work / "artifacts"):
             if chosen is not None and file not in chosen:
                 continue
-            if chosen is None and size > history_view.MAX_UNNAMED_ARTIFACT_BYTES:
+            if chosen is None and size > self.research.files.most("history_file_mb"):
                 omitted.append({"name": file, "bytes": size})
                 continue
             target = staged / "artifacts" / file

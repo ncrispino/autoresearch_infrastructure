@@ -178,9 +178,9 @@ review for each candidate and one researcher for each candidate after the
 baseline. A failed start still counts. None of this caps tokens or cost, so
 also set the turn and token limits your agents support.
 
-Set `max_attempts = 3` under `[researcher]` to allow up to three finished
-researcher sessions for one proposal. Without this setting, ARI keeps the
-existing candidate-derived researcher start budget. A failed Harbor
+Set `max_attempts` under `[researcher]`, for example to 3, to allow that many finished
+researcher sessions for one proposal. Without it, a failed session leaves nothing
+for the next one to read, and the run goes on while starts are left. A failed Harbor
 trial or a clean agent exit without a submission uses one attempt. The next
 session starts with fresh context and a copy of the selected parent. Its prompt
 points to sealed, read-only logs at `/previous-attempts/1/`, then
@@ -188,7 +188,8 @@ points to sealed, read-only logs at `/previous-attempts/1/`, then
 `failure.json` with the ending. Job configuration is not mounted. A source-tree-valid draft from the latest
 failed session is available separately at `/previous-draft/`. ARI never
 submits a draft on the researcher's behalf. An unconfirmed Harbor ending stops
-the run for inspection instead of starting another paid session.
+the run for inspection instead of starting another paid session; running the
+command again continues.
 An isolated validity reviewer gets up to two extra starts for a malformed
 verdict or a confirmed terminal job failure. Those starts share the same
 `reviewer_retry` allocation. If all attempts fail, the candidate is marked
@@ -305,6 +306,7 @@ Each directory is self-contained: copy one to start your own task.
 | --- | --- | --- | --- |
 | [Curve fitting](examples/curve-fitting/README.md) | Polynomial coefficients, the deliverable of a Harbor task | The task's grader: error on fixed points, with a plot | Optional researcher and reviewer |
 | [Packing](examples/packing/task.py) | Which items to pack | A Python function: value under a weight limit | None; a scripted demo |
+| [Workspace debugging](examples/workspace-debugging/README.md) | Keywords that label messages | A Python function: accuracy, with a trace per message | None; two scripted researcher rounds to look at |
 | [Threshold deliverable](examples/threshold-deliverable/README.md) | The deliverable of a Harbor task | The task's grader, with a feedback split and a sealed split | Optional researcher and reviewer |
 | [Sum instructions](examples/sum-instructions/README.md) | The instructions of a Harbor task | The task's grader, with a fixed solver | Researcher, reviewer and solver |
 | [Sum harness](examples/sum-harness/README.md) | The program and prompt that drive a solver | The grader of a fixed Harbor task | Researcher, reviewer and solver |

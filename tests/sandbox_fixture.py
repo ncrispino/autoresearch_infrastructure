@@ -83,6 +83,8 @@ class RemoteEnvironment(BaseEnvironment):
             raise ConnectionError("fixture connection lost")
         self.host(target_path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source_path, self.host(target_path))
+        if str(target_path).endswith("mcp_proxy.py"):  # its standard paths need the private root too
+            self.host(target_path).write_text(self.mapped(Path(source_path).read_text()))
 
     async def upload_dir(self, source_dir, target_dir):
         shutil.copytree(source_dir, self.host(target_dir), dirs_exist_ok=True, symlinks=True)

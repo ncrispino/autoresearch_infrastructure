@@ -237,6 +237,32 @@ def test_terminal_reviewer_failure_retries_same_candidate_and_shared_budget(tmp_
         assert [row['code'] for row in errors] == ['reviewer_execution_failed', 'malformed_json']
 
 
+@pytest.mark.parametrize('kind', ['file', 'link', 'directory'])
+def test_a_verdict_from_a_failed_review_job_is_never_accepted(tmp_path, kind):
+    from autoresearch_infrastructure.review import FileValidity, ReviewerExecutionError
+    found = []
+
+    def reviewer(candidate, verdict, prompt):
+        found.append(os.path.lexists(verdict))
+        if len(found) == 1:
+            template = json.loads(next(verdict.parents[2].rglob('verdict-template.json')).read_text())
+            template.update(verdict='valid', reasons=['Written before the job failed.'])
+            for check in template['checks']:
+                check.update(status='pass', evidence_paths=['/review/candidate/value'], reason='Fine.')
+            if kind == 'file':
+                verdict.write_text(json.dumps(template))
+            elif kind == 'link':
+                verdict.symlink_to(candidate / 'value')
+            else:
+                verdict.mkdir()
+            raise ReviewerExecutionError('fixture failure')
+
+    with make(tmp_path, FileValidity(reviewer, criteria=RULES, verdict_retries=2)) as research:
+        assert research.record_candidate()['status'] == 'invalid'
+        assert (tmp_path / 'seed/value').read_text() == '1'
+    assert found == [False, False, False]
+
+
 def test_exhausted_terminal_reviewer_failures_are_unjudged(tmp_path, agent):
     calls, outcomes = agent
     outcomes[:] = ['failure'] * 3

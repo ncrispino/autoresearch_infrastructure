@@ -187,9 +187,8 @@ def test_a_changed_task_settings_or_image_needs_a_fresh_output(example, change):
     (f'[reviewer]\n{AGENT}[review]\nrejected_baseline = "skip"\n', "stop.*continue"),
     ('reviewer = false\n[review]\nrejected_baseline = "continue"\n', "review is turned off"),
     (f'[reviewer]\n{AGENT}[review]\ntrust_seed = "yes"\n', "true or false"),
-    (f'reviewer = false\n[researcher]\nmax_attempts = 0\n{AGENT}', "from 1 to 3"),
-    (f'reviewer = false\n[researcher]\nmax_attempts = 4\n{AGENT}', "from 1 to 3"),
-    (f'reviewer = false\n[researcher]\nmax_attempts = true\n{AGENT}', "from 1 to 3"),
+    (f'reviewer = false\n[researcher]\nmax_attempts = 0\n{AGENT}', "a positive integer"),
+    (f'reviewer = false\n[researcher]\nmax_attempts = true\n{AGENT}', "a positive integer"),
 ])
 def test_invalid_settings_fail_before_anything_is_created(example, text, reason):
     with pytest.raises(ValueError, match=reason):
@@ -322,7 +321,7 @@ def test_researcher_stops_after_three_failed_attempts(example, monkeypatch):
     with run.research:
         summary = launch.run_researchers(run)
     assert summary["status"] == "failed"
-    assert "3 allowed attempts" in summary["error"]
+    assert "3 of 3 allowed" in summary["error"] and "ari extend" in summary["error"]
     assert len(prompts) == 3 and summary["starts"] == {"researcher": 3}
     assert all(item["submitted"] is False for item in summary["proposals"])
 
@@ -348,8 +347,75 @@ def test_unconfirmed_researcher_ending_never_auto_retries(example, monkeypatch):
     with run.research:
         summary = launch.run_researchers(run)
     assert summary["status"] == "failed"
-    assert "not confirmed retryable" in summary["error"]
+    assert "without a confirmed result" in summary["error"] and "run the command again" in summary["error"]
     assert len(prompts) == 1 and summary["starts"] == {"researcher": 1}
+
+
+def scripted_researcher(monkeypatch, steps):
+    """Each start does the next step: "fail", "exit", "stop", "lost", or a value to submit."""
+    seen = []
+
+    class FakeAgent:
+        def __init__(self, **options):
+            pass
+
+        def run(self, prompt, *, workspace, evidence, readonly, recorder, jobs_root):
+            step = steps[len(seen)]
+            seen.append((prompt, sorted(readonly.values())))
+            write_json(evidence / "trajectory.json", {"steps": []})
+            if step == "fail":
+                raise FinishedResearcherError("fixture failure")
+            if step == "stop":
+                raise KeyboardInterrupt
+            if step == "lost":
+                raise RuntimeError("fixture gateway error")
+            if step != "exit":
+                (workspace / "candidate/value.json").write_text(json.dumps(step))
+                recorder.dispatch_record_candidate("research", {
+                    "candidate": "workspace", "proposal": {"hypothesis": "Closer", "mechanism": "New value"}})
+
+    monkeypatch.setattr("autoresearch_infrastructure.coding_agent.CodingAgent", FakeAgent)
+    return seen
+
+
+def research_with(example, candidates, attempts=None, *, output=None, extends=None):
+    settings = example.settings(f"reviewer = false\n[limits]\ncandidates = {candidates}\n[researcher]\n"
+                                + (f"max_attempts = {attempts}\n" if attempts else "") + AGENT)
+    run = launch.open_run(example.directory, settings, output or example.output, IMAGE,
+                          **({"extends": extends} if extends else {}))
+    with run.research:
+        return launch.run_researchers(run)
+
+
+def test_without_max_attempts_nothing_of_a_failed_session_is_carried_over(example, monkeypatch):
+    seen = scripted_researcher(monkeypatch, ["fail", "exit", "lost", 7])
+    summary = research_with(example, 5)
+    assert [item["status"] for item in summary["proposals"]] == ["failed", "completed", "failed", "completed"]
+    assert all(mounts == ["/context", "/history"] and "previous-" not in prompt for prompt, mounts in seen)
+    assert "retryable" not in summary["proposals"][0]
+    assert not list(example.output.rglob("retry-logs")) and not list(example.output.rglob("failed-drafts"))
+
+
+@pytest.mark.parametrize("ending", ["stop", "lost"])
+def test_a_run_with_an_unconfirmed_ending_continues_when_it_is_run_again(example, monkeypatch, ending):
+    seen = scripted_researcher(monkeypatch, ["fail", ending, 7])
+    if ending == "stop":
+        with pytest.raises(KeyboardInterrupt):
+            research_with(example, 2, 3)
+    else:
+        assert research_with(example, 2, 3)["status"] == "failed"
+    summary = research_with(example, 2, 3)
+    assert summary["status"] == "completed" and summary["selected"] == "candidate-0002"
+    # The confirmed attempt before it is still there to read; the unconfirmed one is not offered.
+    assert "/previous-attempts/1" in seen[2][1] and "/previous-attempts/2" not in seen[2][1]
+
+
+def test_an_extension_with_more_attempts_continues_after_they_ran_out(example, monkeypatch):
+    seen = scripted_researcher(monkeypatch, ["fail", "exit", "fail", "fail", "exit", 7])
+    assert research_with(example, 2, 2)["status"] == "failed"
+    assert research_with(example, 2, 2)["status"] == "failed" and len(seen) == 2  # nothing more is paid for
+    summary = research_with(example, 2, 6, output=example.output.with_name("more"), extends=example.output)
+    assert summary["selected"] == "candidate-0002" and "/previous-attempts/5" in seen[5][1]
 
 
 def test_the_loop_stops_before_a_candidate_it_cannot_evaluate(example, monkeypatch):

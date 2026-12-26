@@ -2,16 +2,22 @@
 
 import hashlib
 import json
+import math
 from pathlib import Path
 
+from .file_limits import FileLimits, check_tree
 from .persistence import write_bytes
 
 MAX_ATIF_BYTES = 50_000_000
 
 
-def atif_metadata(path: Path, *, harbor_validation: bool = False) -> dict:
-    if path.is_symlink() or not path.is_file() or path.stat().st_size > MAX_ATIF_BYTES:
-        raise ValueError("ATIF must be a bounded regular file")
+def atif_metadata(path: Path, *, harbor_validation: bool = False, limits: FileLimits | None = None) -> dict:
+    """``limits`` are the run's, for a trajectory an evaluator returned. Otherwise a file may be 50 MB."""
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("ATIF must be a regular file")
+    check_tree([(path.name, path.stat().st_size)], path.parent, max_file_bytes=MAX_ATIF_BYTES
+               if limits is None else limits.most("evidence_file_mb"), max_total_bytes=math.inf, max_files=1,
+               setting=None if limits is None else "evidence")
     raw = path.read_bytes()
     document = json.loads(raw)
     if (

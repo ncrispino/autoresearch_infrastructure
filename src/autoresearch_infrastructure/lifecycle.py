@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
+from .file_limits import FileLimitError
 from .ledger import capacity
 from .persistence import digest, write_json
 from .source_tree import snapshot
@@ -118,7 +119,7 @@ class EvaluationLifecycle:
                 recovered = True
         return recovered
 
-    def dispatch_record_candidate(self, session_id: str, arguments: dict) -> dict:
+    def dispatch_record_candidate(self, session_id: str, arguments: dict, **options) -> dict:
         unknown = set(arguments) - {"candidate", "total_repeats", "parent_id", "proposal", "evaluation"}
         candidate = arguments.get("candidate")
         repeats = arguments.get("total_repeats", self.config.exploratory_repeats)
@@ -147,6 +148,7 @@ class EvaluationLifecycle:
             parent_id=parent_id,
             proposal=proposal,
             evaluation=arguments.get("evaluation"),
+            **options,
         )
 
     def _run_evaluator_panel(
@@ -345,6 +347,9 @@ class EvaluationLifecycle:
                 trial_start.update(
                     status="infrastructure_error", finished_at=time.time(), error=type(exc).__name__
                 )
+                if isinstance(exc, FileLimitError):
+                    # For the user. Researchers are shown ``error`` alone.
+                    trial_start["detail"] = str(exc)
                 cell["status"] = "missing"
                 failed = True
         if failed:

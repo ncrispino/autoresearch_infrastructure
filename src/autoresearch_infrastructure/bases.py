@@ -188,6 +188,7 @@ def harbor_deliverable(
         feedback_artifacts=feedback_artifacts, seed=run.directory / seed if check_seed else None,
         task_image=run.settings.task.get("image"), grader_image=run.settings.task.get("grader_image"),
         timeout=timeout, cpus=run.settings.task.get("cpus"), sandbox=run.settings.sandbox,
+        files=run.settings.files,
     )
     elsewhere = deliverable.rstrip("/") != _CANDIDATE
     harbor = None

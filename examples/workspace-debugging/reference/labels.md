@@ -1,0 +1,3 @@
+- `billing`: charges, refunds and invoices.
+- `access`: signing in, passwords and locked accounts.
+- `other`: everything else.

@@ -8,7 +8,8 @@ Harbor environment class is extended for one session:
 - while the agent runs, the controller waits inside the container for a request
   file that the agent's tool writes, downloads the candidate, records it,
   uploads whatever the controller changed, and only then writes the reply;
-- before the container stops, the workspace is downloaded.
+- before the container stops, a submission that was sent but not yet picked up is
+  recorded too, and the workspace is downloaded.
 
 The controller opens every connection. The container gets no address or
 credential that could reach the host.
@@ -24,7 +25,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from .sandbox import checked, get_into, put, valid_request
-from .tool_server import dispatcher
+from .tool_server import call_options, dispatcher
 
 REQUESTS = "/tmp/autoresearch"
 _MAX_REQUEST = 8_000_000
@@ -32,6 +33,8 @@ _TRIES = 4
 # Returns the first waiting request, or nothing after about a minute, so that one lost call is soon replaced.
 _WAIT = (f'i=0; while [ "$i" -lt 60 ]; do for f in {REQUESTS}/*.request; do if [ -f "$f" ]; then '
          'basename "$f" .request; exit 0; fi; done; i=$((i+1)); sleep 1; done')
+
+_PENDING = f'for f in {REQUESTS}/*.request; do if [ -f "$f" ]; then basename "$f" .request; fi; done'
 
 _classes: dict[str, type] = {}
 
@@ -102,6 +105,8 @@ class AgentSession:
             self._task = None
         if not self._ready:
             return  # it never started, so the host's files are the only ones
+        if self.recorder is not None:
+            await self._answer_pending(environment)
         self._ready = False
         for directory, source in self.outputs:
             left_out = await _retry(lambda d=directory, s=source: get_into(environment, s, d))
@@ -109,6 +114,16 @@ class AgentSession:
                 self.left_out[source] = left_out
 
     _stopping = False
+
+    async def _answer_pending(self, environment) -> None:
+        """Record what the agent sent just before its session ended. A sent submission always counts."""
+        try:
+            pending = await _retry(lambda: environment.exec(_PENDING, cwd="/", timeout_sec=60))
+            for name in (pending.stdout or "").split():
+                if valid_request(name):
+                    await self._answer(environment, name)
+        except Exception as error:
+            self.errors.append(f"{type(error).__name__}: {error}")
 
     async def _serve(self, environment) -> None:
         failures = 0
@@ -146,6 +161,18 @@ class AgentSession:
 
             await _retry(send)
 
+    async def _announce(self, environment, name: str, candidate_id: str) -> None:
+        """Tell the client that its candidate is saved. Without this it waits for the reply."""
+        try:
+            with tempfile.TemporaryDirectory(prefix="ari-saved-") as scratch:
+                saved = Path(scratch) / "saved"
+                saved.write_text(json.dumps({"saved": candidate_id}), encoding="utf-8")
+                path = f"{REQUESTS}/{name}"
+                await environment.upload_file(saved, f"{path}.saving")
+                await checked(environment, f"mv {shlex.quote(path + '.saving')} {shlex.quote(path + '.saved')}")
+        except Exception as error:
+            self.errors.append(f"{type(error).__name__}: {error}")
+
     async def _record(self, environment, name: str) -> dict:
         directory, source = self.candidate
         try:
@@ -158,13 +185,23 @@ class AgentSession:
             if not isinstance(value, dict):
                 raise ValueError("Unknown tool")
             call = dispatcher(self.recorder, value.get("name"))
+            if self._stopping and value["name"] == "run_probe":
+                raise ValueError("The session is over")
+            loop = asyncio.get_running_loop()
+            announced = []
+
+            def announce(candidate_id):  # called from the recording thread, which does not wait for the upload
+                announced.append(asyncio.run_coroutine_threadsafe(self._announce(environment, name, candidate_id), loop))
+
+            options = call_options(self.recorder, value, announce)
             left_out = await _retry(lambda: get_into(environment, source, directory))
             if left_out:
                 raise ValueError("The candidate holds links or special files, which cannot be saved: "
                                  + ", ".join(left_out[:10]))
             watched = [self.candidate, *self.inputs]
             before = [_fingerprint(path) for path, _ in watched]
-            result = await asyncio.to_thread(call, "research", value.get("arguments", {}))
+            result = await asyncio.to_thread(call, "research", value.get("arguments", {}), **options)
+            await asyncio.gather(*map(asyncio.wrap_future, announced))
         except Exception as error:
             return {"error": str(error)}
         try:

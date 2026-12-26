@@ -13,9 +13,12 @@ import socket
 import stat
 from contextvars import ContextVar
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
 
+from autoresearch_infrastructure import workspace_debug
+from autoresearch_infrastructure.file_limits import size as size_text
 from autoresearch_infrastructure.ledger import UNLIMITED
 from autoresearch_infrastructure.persistence import digest
 from autoresearch_infrastructure.source_tree import diff_trees, snapshot
@@ -25,6 +28,9 @@ MAX_VIEWER_JSON_BYTES = 50_000_000
 MAX_PREVIEW_TRAJECTORY_BYTES = 50_000_000
 MAX_CANDIDATE_DIFF_BYTES = 1_000_000
 MAX_CANDIDATE_COMPARISON_TOTAL_BYTES = 20_000_000
+MAX_WORKSPACE_TEXT_BYTES = 1_000_000
+MAX_WORKSPACE_DIFF_BYTES = 200_000
+MAX_WORKSPACE_TOTAL_BYTES = 20_000_000
 MAX_PREVIEW_IMAGE_BYTES = 1_000_000
 MAX_PREVIEW_IMAGE_TOTAL_BYTES = 4_000_000
 _IMAGE_TYPES = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
@@ -49,7 +55,7 @@ _STATUS_TONES = {
 }
 
 
-def _read_bounded(path: Path, limit: int | None = None) -> bytes:
+def _read_bounded(path: Path, limit: float | None = None) -> bytes:
     if limit is None:
         limit = MAX_VIEWER_JSON_BYTES
     try:
@@ -57,7 +63,8 @@ def _read_bounded(path: Path, limit: int | None = None) -> bytes:
     except FileNotFoundError as exc:
         raise ValueError(f"Missing viewer data: {path}") from exc
     if not stat.S_ISREG(before.st_mode) or stat.S_ISLNK(before.st_mode) or before.st_size > limit:
-        raise ValueError(f"Viewer data must be a bounded regular file: {path}")
+        raise ValueError(f"Viewer data must be a bounded regular file: {path}"
+                         + (f" ({size_text(before.st_size)}, limit {size_text(limit)})" if before.st_size > limit else ""))
     flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
     try:
@@ -363,6 +370,115 @@ def _researcher_sessions(session_root: Path, trajectories: list[dict], warnings:
     return sessions
 
 
+def _workspaces(session_root: Path, warnings: list[str], remaining: list[int]) -> list[dict]:
+    """The researcher rounds that workspace debugging saved: both file lists, their diff, and the mounts."""
+    if not (session_root / "debug/rounds").is_dir():
+        return []
+    found = []
+    for record in workspace_debug.rounds(session_root, warnings):
+        try:
+            found.append(_workspace_round(session_root, record, remaining))
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            warnings.append(f"A saved workspace is unavailable: {type(exc).__name__}: {exc}")
+    return found
+
+
+def _workspace_round(session_root: Path, record: dict, remaining: list[int]) -> dict:
+    candidate = record.get("candidate_at") or "/workspace/candidate"
+    before, after = ({name: _workspace_entry(entry) for name, entry in (record.get(side) or {}).get("files", {}).items()}
+                     for side in ("start", "end"))
+    ended = record.get("end") is not None
+    named = record.get("named_by_agent")
+    changes = record.get("changes") or {}
+    kind = {name: change for change in ("added", "changed", "deleted") for name in changes.get(change, ())}
+
+    def used(path):
+        return None if named is None else path in named
+
+    files, old, new, left_out = [], {}, {}, []
+    for name in sorted(before.keys() | after.keys()):
+        path = workspace_debug.container_path(name, candidate)
+        files.append({"path": path, "change": kind.get(name) if ended else None, "named": used(path),
+                      "start": before.get(name), "end": after.get(name)})
+        if name not in kind:
+            continue
+        texts = [_workspace_text(session_root, side.get(name)) for side in (before, after)]
+        if any(text is None for text in texts) or texts[0] == texts[1]:  # equal when an empty file came or went
+            left_out.append(path)
+        else:
+            old[path], new[path] = texts
+    # An absent side is empty text, so a new or deleted file is shown in full.
+    diff = "".join(_workspace_diff(path, old[path], new[path]) for path in sorted(old))
+    if len(diff.encode()) > min(MAX_WORKSPACE_TEXT_BYTES, remaining[0]):
+        diff, left_out = None, sorted([*left_out, *old])
+    else:
+        remaining[0] -= len(diff.encode())
+    mounts = []
+    for target, mount in sorted(record["mounts"].items()):
+        altered = {name: change for change, names in (mount.get("changes") or {}).items() for name in names}
+        mounts.append({"path": target, "unlisted": mount.get("unlisted", 0), "files": [
+            {"path": f"{target}/{name}", "bytes": entry.get("bytes"), "sha256": entry.get("sha256"),
+             "change": altered.get(name), "named": used(f"{target}/{name}")}
+            for name, entry in sorted(mount["files"].items())]})
+    return {
+        **{key: record.get(key) for key in ("invocation", "round", "parent_id", "status", "started_at",
+                                            "finished_at", "stored_bytes", "errors")},
+        "ended": ended, "named_known": named is not None, "files": files, "mounts": mounts,
+        "diff_patch": diff, "without_diff": left_out,
+        "skipped": sorted({name for side in ("start", "end") for name in (record.get(side) or {}).get("skipped", ())}),
+        "unlisted": max((record.get(side) or {}).get("unlisted", 0) for side in ("start", "end")),
+    }
+
+
+def _workspace_entry(entry: object) -> dict:
+    """A listed file, or a note that its record is damaged, so one bad entry does not hide the round."""
+    if isinstance(entry, dict) and (entry.get("not_saved") or (
+            type(entry.get("bytes")) is int and isinstance(entry.get("sha256"), str) and _HASH.fullmatch(entry["sha256"]))):
+        return entry
+    return {"not_saved": "its record is damaged"}
+
+
+@lru_cache(maxsize=512)
+def _workspace_diff(path: str, old: str, new: str) -> str:
+    """Cached, since a served page asks for the same finished rounds at every reload."""
+    return diff_trees({path: old}, {path: new})
+
+
+def _workspace_text(session_root: Path, entry: dict | None) -> str | None:
+    """A saved file as text, empty when the file did not exist, or None when it cannot be shown in a diff."""
+    if entry is None:
+        return ""
+    if entry.get("not_saved") or entry["bytes"] > MAX_WORKSPACE_DIFF_BYTES:
+        return None
+    try:
+        return _workspace_content(_safe_child(session_root, f"debug/objects/{entry['sha256']}"), entry["sha256"])["text"]
+    except (OSError, ValueError):
+        return None
+
+
+def _workspace_content(path: Path, sha256: str) -> dict:
+    """One saved file, checked against its hash. ``text`` is None when it is not text."""
+    raw = _read_bounded(path, math.inf)
+    if hashlib.sha256(raw).hexdigest() != sha256:
+        raise ValueError(f"A saved workspace file changed: {path}")
+    return {"text": raw.decode("utf-8") if workspace_debug.is_text(raw) else None, "bytes": len(raw)}
+
+
+def _workspace_files(data: dict, output: Path) -> dict[str, tuple[Path, int]]:
+    """Where the content of every listed workspace file is saved, and its size, by hash."""
+    found = {}
+    for session in data["sessions"]:
+        for saved in session.get("workspaces", ()):
+            for entry in (side for file in saved["files"] for side in (file["start"], file["end"]) if side):
+                if not entry.get("not_saved"):
+                    try:
+                        path = _safe_child(output, f"sessions/{session['id']}/debug/objects/{entry['sha256']}")
+                    except ValueError:
+                        continue  # a link is never followed: the page then says it has no such file
+                    found[entry["sha256"]] = path, entry["bytes"]
+    return found
+
+
 def _probes(session_root: Path, warnings: list[str]) -> list[dict]:
     """Every probe researchers ran, oldest first. They are not evaluations."""
     path = session_root / "probes.json"
@@ -425,7 +541,7 @@ def _saved_solver_metadata(output: Path, wrapper: Path, value: dict, jobs: Path,
                             saved_key=f"/api/research/trajectories/{expected}",
                             native_session_id=value.get("session_id"))
             return rendered
-        raw = _read_bounded(source)
+        raw = _read_bounded(source, math.inf)  # the run's own limits admitted it
         if hashlib.sha256(raw).hexdigest() != expected:
             raise ValueError("Stored solver ATIF hash mismatch")
         document = json.loads(raw)
@@ -755,6 +871,7 @@ def _trial_starts(output: Path, cells: dict, jobs: Path, warnings: list[str]) ->
                     "status": trial_start.get("status"),
                     "result": trial_start.get("result"),
                     "error": trial_start.get("error"),
+                    **({"detail": trial_start["detail"]} if isinstance(trial_start.get("detail"), str) else {}),
                     "started_at": _timestamp(trial_start.get("started_at")),
                     "finished_at": _timestamp(trial_start.get("finished_at")),
                     "trajectory": observation,
@@ -784,13 +901,13 @@ def _artifact_images(root: Path, expected: str, remaining: list[int], warnings: 
 
     Rebuild the bounded artifact manifest while reading each file once, retaining
     only image bytes. Hashing first and reading images later would permit a changed
-    file to be displayed under its earlier seal. Limits match evidence_digest.
+    file to be displayed under its earlier seal. The run's own limits already
+    admitted the tree, so only the images kept for the page are bounded here.
     """
     if root.is_symlink() or not root.is_dir():
         raise ValueError("Artifacts must be a regular directory")
     manifest = {}
     images = []
-    total = 0
     selected_bytes = 0
     omitted = []
     for current_value, directories, files in os.walk(root, topdown=True, followlinks=False):
@@ -804,10 +921,7 @@ def _artifact_images(root: Path, expected: str, remaining: list[int], warnings: 
             info = path.lstat()
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
                 raise ValueError("Artifact contains a link or special file")
-            total += info.st_size
-            if info.st_size > 8_000_000 or total > 20_000_000 or len(manifest) >= 2_000:
-                raise ValueError("Artifact tree exceeds digest limits")
-            raw = _read_bounded(path, 8_000_000)
+            raw = _read_bounded(path, math.inf)
             relative = path.relative_to(root).as_posix()
             sha256 = hashlib.sha256(raw).hexdigest()
             manifest[relative] = {"bytes": len(raw), "sha256": sha256}
@@ -1085,6 +1199,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
     all_tasks: set[str] = set()
     comparison_bytes = [MAX_CANDIDATE_COMPARISON_TOTAL_BYTES]
     image_bytes = [MAX_PREVIEW_IMAGE_TOTAL_BYTES]
+    workspace_bytes = [MAX_WORKSPACE_TOTAL_BYTES]
     raw_sessions = state.get("sessions", {})
     if not isinstance(raw_sessions, dict):
         raise ValueError("Autoresearch state sessions must be an object")
@@ -1098,6 +1213,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
         session_root = output / "sessions" / session_id
         researchers = _researcher_metadata(session_root, jobs, warnings)
         researcher = researchers[-1] if researchers else None
+        workspaces = _workspaces(session_root, warnings, workspace_bytes)
         baseline, baseline_tasks = _evidence_records(
             output,
             session.get("baseline", {}),
@@ -1253,6 +1369,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                 "researcher_trajectories": researchers,
                 "researcher_sessions": _researcher_sessions(session_root, researchers, warnings),
                 "probes": _probes(session_root, warnings),
+                **({"workspaces": workspaces} if workspaces else {}),
                 "baseline": baseline,
                 "candidates": candidates,
             }
@@ -1396,7 +1513,7 @@ def _trajectory_source(metadata: dict) -> str:
 def _trajectory_bytes(metadata: dict, output: Path) -> bytes:
     """The stored bytes of a referenced trajectory, after checking them against its hash."""
     path = _safe_child(output, _trajectory_source(metadata))
-    raw = _read_bounded(path)
+    raw = _read_bounded(path, math.inf)
     if hashlib.sha256(raw).hexdigest() != metadata["sha256"]:
         raise ValueError(f"Trajectory changed after it was recorded: {path}")
     try:
@@ -1437,16 +1554,17 @@ def _trajectory_media(metadata: dict, output: Path, name: str) -> tuple[str, byt
     return kind and (kind, raw)
 
 
-def _snapshot_trajectories(data: dict, output: Path) -> dict[str, dict]:
+def _snapshot_trajectories(data: dict, output: Path, most: float) -> dict[str, dict]:
     """Every trajectory the page shows, with its images and audio, or an error when they are too large for one page."""
     references = _trajectory_references(data)
 
     def check(total: int) -> None:
-        if total > MAX_PREVIEW_TRAJECTORY_BYTES:
+        if total > most:
             raise ValueError(
                 f"The run's agent trajectories come to {total / 1e6:.1f} MB or more, and one HTML page holds at most "
-                f"{MAX_PREVIEW_TRAJECTORY_BYTES / 1e6:g} MB, so no page was written. The saved results are unchanged. "
-                f"Browse them, with every trajectory, using: ari serve {shlex.quote(str(output))}")
+                f"{most / 1e6:g} MB, so no page was written. The saved results are unchanged. "
+                f"Browse them, with every trajectory, using: ari serve {shlex.quote(str(output))}. "
+                "Or allow a larger page with --max-mb, which a browser may be slow to open")
 
     total = sum(_safe_child(output, _trajectory_source(value)).stat().st_size for value in references.values())
     check(total)
@@ -1464,14 +1582,26 @@ def _snapshot_trajectories(data: dict, output: Path) -> dict[str, dict]:
 
 
 def write_html_preview(
-    output: Path, destination: Path, *, template: str | None = None, partial_evidence: Path | None = None
+    output: Path, destination: Path, *, template: str | None = None, partial_evidence: Path | None = None,
+    max_bytes: float | None = None,
 ) -> dict:
-    """Write a self-contained page: the results with every hash-verified trajectory."""
+    """Write a self-contained page: the results with every hash-verified trajectory, up to ``max_bytes`` of them."""
     destination = destination.resolve()
     if destination.exists():
         raise ValueError(f"HTML preview already exists: {destination}")
     data = build_index(output, partial_evidence=partial_evidence)
-    data["snapshot_trajectories"] = _snapshot_trajectories(data, output.resolve())
+    data["snapshot_trajectories"] = _snapshot_trajectories(
+        data, output.resolve(), MAX_PREVIEW_TRAJECTORY_BYTES if max_bytes is None else max_bytes)
+    files, left = _workspace_files(data, output.resolve()), MAX_WORKSPACE_TOTAL_BYTES
+    if files:
+        data["workspace_files"] = {}
+    for sha256, (path, count) in files.items():
+        if count <= min(MAX_WORKSPACE_TEXT_BYTES, left):  # the page names what it leaves out
+            try:
+                data["workspace_files"][sha256] = _workspace_content(path, sha256)
+                left -= count
+            except (OSError, ValueError):
+                data["workspace_files"][sha256] = {"error": "the saved copy is missing or was changed"}
     destination.parent.mkdir(parents=True, exist_ok=True)
     try:
         with destination.open("x", encoding="utf-8") as stream:

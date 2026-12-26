@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import autoresearch_infrastructure as ari
-from autoresearch_infrastructure import history_view, memory
+from autoresearch_infrastructure import memory
 from autoresearch_infrastructure.inputs import Start
 from autoresearch_infrastructure.review import FileValidity
 from autoresearch_infrastructure.search import researcher_prompt
@@ -138,9 +138,7 @@ def test_evaluations_that_the_budget_did_not_allow_are_listed_as_not_run(tmp_pat
     assert [row["completed"] for row in rows] == [True, False] and rows[1]["error"] == "not run"
 
 
-def test_evaluators_choose_what_to_publish_and_large_files_need_naming(tmp_path, monkeypatch):
-    monkeypatch.setattr(history_view, "MAX_UNNAMED_ARTIFACT_BYTES", 10)
-
+def test_evaluators_choose_what_to_publish_and_large_files_need_naming(tmp_path):
     def evaluate(candidate, context):
         (context.artifacts / "small.txt").write_text("small")
         (context.artifacts / "plots").mkdir()
@@ -148,7 +146,7 @@ def test_evaluators_choose_what_to_publish_and_large_files_need_naming(tmp_path,
         named = (context.artifacts / "plots",) if (candidate / "number").read_text() == "2" else None
         return ari.Evaluation({RUNTIME: 1.0}, artifacts=named)
 
-    research = make(tmp_path, evaluate)
+    research = make(tmp_path, evaluate, files=ari.FileLimits(history_file_mb=0.00001))
     submit(research, "1")
     submit(research, "2")
     view, _, _ = view_of(research)

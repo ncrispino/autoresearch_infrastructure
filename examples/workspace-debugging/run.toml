@@ -1,0 +1,18 @@
+# Settings to look closely at a new task. rehearse.py uses them without calling a model.
+reviewer = false          # the task's validity function alone decides
+
+[limits]                  # the starting files plus two researcher rounds
+candidates = 3
+
+[researcher]              # used by `ari run`, not by rehearse.py
+name = "codex"
+model_name = "openai/gpt-6-luna"
+
+[debug]
+workspace = true          # save each round's files at its start and end
+
+# [files]                 # the defaults; any value may be "unlimited"
+# evidence_file_mb = 50   # one file of one evaluation
+# evidence_total_mb = 110 # all files of one evaluation
+# evidence_files = 2000
+# history_file_mb = 10    # larger evaluation files are listed unless named

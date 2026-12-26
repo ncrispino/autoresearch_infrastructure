@@ -98,7 +98,7 @@ def _save_native_trajectory(jobs_root, job_name, evidence):
     write_json(evidence / "trajectory-metadata.json", metadata)
 
 
-CODEX_TOOL_TIMEOUT = 7200  # seconds, when the agent has no timeout of its own
+TOOL_TIMEOUT = 7200  # seconds, when the agent has no timeout of its own
 
 
 def _codex_server(agent, server) -> bool:
@@ -126,11 +126,38 @@ def _codex_server(agent, server) -> bool:
     if not isinstance(servers, dict) or "autoresearch" in servers:
         raise ValueError("The Codex config may not define mcp_servers.autoresearch: "
                          "ARI reserves it for the candidate recorder")
-    timeout = agent.override_timeout_sec or CODEX_TOOL_TIMEOUT
+    timeout = agent.override_timeout_sec or TOOL_TIMEOUT
     servers["autoresearch"] = {"command": server.command, "args": list(server.args),
                                "tool_timeout_sec": float(math.ceil(timeout))}
     agent.kwargs["config"] = native
     return True
+
+
+def _mini_swe_limit(agent) -> None:
+    """Let Mini-SWE wait for a reply that its session needs.
+
+    Mini-SWE stops every shell command after 30 seconds by default, and it can
+    submit only from the shell. In a session that goes on after a submission, or
+    has probes, that would cut off the reply. Its own ``environment.timeout``
+    setting is raised to the session's timeout, unless the user already set one.
+    """
+    from harbor.agents.factory import AgentFactory
+    from harbor.agents.installed.mini_swe_agent import MiniSweAgent
+
+    if not issubclass(AgentFactory.get_agent_class_from_config(agent), MiniSweAgent):
+        return
+    import yaml
+
+    native = agent.kwargs.get("config")
+    file = agent.kwargs.get("config_file")
+    if native is None and file:
+        native = yaml.safe_load(Path(file).read_text(encoding="utf-8"))
+    native = json.loads(json.dumps(native or {}))
+    settings = native.setdefault("environment", {})
+    if "timeout" not in settings:
+        settings["timeout"] = math.ceil(agent.override_timeout_sec or TOOL_TIMEOUT)
+        agent.kwargs.pop("config_file", None)
+        agent.kwargs["config"] = native
 
 
 _SOCKET = "/run/autoresearch/controller.sock"
@@ -286,6 +313,8 @@ def run_filesystem_agent(
             )
             if not _codex_server(agent, server):
                 agent.mcp_servers.append(server)
+            if getattr(recorder, "waits", False):
+                _mini_swe_limit(agent)
         config = JobConfig(
             job_name=role + "-" + uuid4().hex, jobs_dir=jobs_root,
             agents=[agent], tasks=[TaskConfig(path=task)],

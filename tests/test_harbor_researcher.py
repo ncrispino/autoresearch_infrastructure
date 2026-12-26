@@ -12,8 +12,7 @@ from harbor.job import Job
 from harbor.models.task.config import TaskConfig as FilesystemTask
 from harbor.models.trial.config import AgentConfig
 
-from autoresearch_infrastructure.coding_agent import (CodingAgent, FinishedResearcherError,
-                                                     native_agent_cost)
+from autoresearch_infrastructure.coding_agent import CodingAgent, FinishedResearcherError, native_agent_cost
 from autoresearch_infrastructure.persistence import write_json
 
 IMAGE = "sha256:" + "a" * 64
@@ -212,3 +211,26 @@ def test_a_task_with_probes_mounts_their_list_beside_the_tools_client(tmp_path, 
     mount = next(mount for mount in configs[0].environment.mounts
                  if mount["target"] == "/opt/autoresearch/probes.json")
     assert mount["read_only"] is True and json.loads(Path(mount["source"]).read_text()) == recorder.probe_tools
+
+
+@pytest.mark.parametrize("waits, own, expected", [
+    (False, {}, None),  # one candidate and no probes: Mini-SWE keeps its own limit
+    (True, {}, {"environment": {"timeout": 900}}),
+    (True, {"config": {"agent": {"step_limit": 5}}}, {"agent": {"step_limit": 5}, "environment": {"timeout": 900}}),
+    (True, {"config_file": "agent:\n  step_limit: 5\n"},
+     {"agent": {"step_limit": 5}, "environment": {"timeout": 900}}),
+    (True, {"config": {"environment": {"timeout": 45}}}, {"environment": {"timeout": 45}}),
+])
+def test_mini_swe_may_wait_for_a_reply_only_when_its_session_needs_one(tmp_path, monkeypatch, waits, own, expected):
+    configs, _ = fake_jobs(monkeypatch)
+    if "config_file" in own:
+        (tmp_path / "mini.yaml").write_text(own["config_file"])
+        own = {"config_file": str(tmp_path / "mini.yaml")}
+    recorder = Recorder()
+    recorder.waits = waits
+    source = AgentConfig(name="mini-swe-agent", model_name="openai/fixture", override_timeout_sec=900, kwargs=own)
+    CodingAgent(agent=source, image=IMAGE).run(
+        "Fixture instruction", workspace=tmp_path / "workspace", evidence=tmp_path / "first", readonly={},
+        recorder=recorder, jobs_root=tmp_path / "jobs")
+    assert configs[0].agents[0].kwargs == ({"config": expected} if expected else own)
+    assert source.kwargs == own

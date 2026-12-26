@@ -134,6 +134,9 @@ tasks as its cases. The three functions in `ari.bases` each return a complete
 how to test a task before a search.
 [Harbor tasks](references/harbor-harness.md) covers the three functions in
 `ari.bases`.
+[Set up the workspace and look at each round](references/workspace.md) covers which
+files to give a researcher, how to rehearse a new task without a model, and the
+file-budget checklist. Follow it before the first paid run of a new task.
 
 Validity and quality are separate questions. The validity function and the reviewer decide
 whether a candidate is allowed. The evaluator decides how good it is. An allowed
@@ -142,7 +145,7 @@ score.
 
 ## Write the run settings
 
-`run.toml` holds everything about a run that the task does not fix, in four
+`run.toml` holds everything about a run that the task does not fix. The main
 tables:
 
 | Table | Holds |
@@ -150,6 +153,8 @@ tables:
 | `[limits]` | `candidates`, `evaluations`, `repeats` and `parallel` |
 | `[researcher]` | The agent that proposes candidates |
 | `[reviewer]` | The agent that judges candidates. It defaults to the researcher's agent. |
+| `[files]` | How large saved and provided files may be. The defaults suit most tasks. |
+| `[debug]` | `workspace = true` saves each researcher's files at the start and end of its round |
 | `[task]` | Values the task reads, such as the solver in `[task.solver]` |
 
 [Configure and launch a run](references/running-autoresearch.md) covers the
@@ -184,6 +189,9 @@ credentials are passed.
 3. For a new task, [test the evaluator and the validity function](references/task-integration.md#test-the-task-before-a-search)
    with `ari record` and run settings without agents. With a Harbor task this
    uses `solver_trial` starts, so it needs approval.
+4. Read the `File limits:` lines and any `Warning:`. Work through the
+   [file-budget checklist](references/workspace.md#file-budget-checklist): an evaluation
+   that saves too much fails only after its trials ran and were paid for.
 
 ## Report to the user
 

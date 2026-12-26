@@ -12,6 +12,7 @@ from .continuations import (
     capture_continuation,
     load_continuation,
 )
+from .file_limits import ExpectedEvidence, FileLimits
 from .inputs import Environment, Memory, ResearcherInputs, Start, present
 from .instructions import Instructions
 from .probes import Probe, ProbeContext, Probes
@@ -19,6 +20,7 @@ from .research import EvaluationArtifact, Research
 from .review import LLMValidity
 from .sandbox import Sandbox
 from .task import Run, RunSettings, Task
+from .workspace_debug import Debug
 
 __all__ = [
     "bases",
@@ -28,12 +30,15 @@ __all__ = [
     "CodingAgent",
     "ContinuationPoint",
     "ContinuationRestoreError",
+    "Debug",
     "Environment",
     "Evaluation",
     "EvaluationArtifact",
     "Instructions",
     "EvaluationContext",
     "EnvironmentContinuationAdapter",
+    "ExpectedEvidence",
+    "FileLimits",
     "Limits",
     "Memory",
     "LLMValidity",
