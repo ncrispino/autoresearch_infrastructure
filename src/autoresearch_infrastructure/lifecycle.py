@@ -41,6 +41,46 @@ def fully_measured(evidence: dict) -> bool:
     return evidence.get("evaluation") == "completed" and evidence.get("task_completed") is not False
 
 
+def rejected_by_reviewer(evidence: dict) -> bool:
+    """Whether a reviewer judged the candidate and rejected it, by its saved verdict."""
+    validity = evidence.get("validity") or {}
+    return validity.get("verdict") == "invalid" and validity.get("decided_by") == "reviewer" and (
+        not validity.get("controller_error"))
+
+
+def reviewer_rejections(session: dict, *, baseline: bool) -> list[str]:
+    """The proposals a reviewer rejected before any evaluation started, in the order they were saved.
+
+    The baseline is not a proposal, and neither is a candidate that ``ari import``
+    took from another run.
+    """
+    return [
+        candidate_id for number, (candidate_id, record) in enumerate(session["candidates"].items())
+        for evidence in [record["evidence"].get(session["contract_hash"]) or {}]
+        if not (baseline and number == 0) and "reevaluated_from" not in (record.get("proposal") or {})
+        and rejected_by_reviewer(evidence)
+        and not any(cell.get("trial_starts") for cell in (evidence.get("cells") or {}).values())
+    ]
+
+
+def candidate_budget(session: dict, *, limit: int, replacements: int, baseline: bool) -> dict:
+    """Candidate slots and replacements, worked out from the saved verdicts alone.
+
+    Nothing is counted separately, so reopening a run or checking a candidate
+    again cannot grant the same replacement twice.
+    """
+    saved, rejected = session["new_proposals"], len(reviewer_rejections(session, baseline=baseline))
+    replaced = min(rejected, replacements)
+    return {
+        "limit": limit,
+        "used": saved - replaced,
+        "remaining": max(0, limit - (saved - replaced)),
+        "saved": saved,
+        "reviewer_rejections": rejected,
+        "replacements": {"limit": replacements, "used": replaced, "remaining": replacements - replaced},
+    }
+
+
 def evaluation_counts(evidence: dict) -> tuple[int, int]:
     """How many of a candidate's scheduled evaluations finished, and how many were scheduled."""
     cells = [cell for cell in (evidence.get("cells") or {}).values() if isinstance(cell, dict)]

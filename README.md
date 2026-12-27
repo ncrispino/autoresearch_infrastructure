@@ -175,7 +175,10 @@ anything; see [Extend a finished run](reference.md#extend-a-finished-run).
 
 The limits count candidates and evaluations. Agent starts follow from them: one
 review for each candidate and up to three researcher sessions for each candidate
-after the baseline. A failed start still counts. None of this caps tokens or cost, so
+after the baseline. A draft the reviewer rejects uses no candidate: the same session fixes
+it, up to `reviewer_replacements` times in a run, by default as many as `candidates`. Each
+replacement adds a review; see [Replace rejected drafts](reference.md#replace-rejected-drafts).
+A failed start still counts. None of this caps tokens or cost, so
 also set the turn and token limits your agents support.
 
 A researcher session that ends without a candidate is retried: `max_attempts` under

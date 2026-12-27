@@ -221,6 +221,10 @@ def _print(summary: dict) -> None:
     budget = summary["budget"]
     for name in ("candidates", "evaluations"):
         print(f"{name.capitalize()}: {_used(budget[name]['used'], budget[name]['limit'])} used")
+    candidates = budget["candidates"]
+    if candidates["replacements"]["limit"]:
+        print(f"Replacements: {_used(candidates['replacements']['used'], candidates['replacements']['limit'])} used "
+              f"({candidates['saved']} candidates saved, {candidates['reviewer_rejections']} rejected by the reviewer)")
     if "starts" in summary:
         limits = summary["start_limits"]
         print("Agent starts:", ", ".join(f"{kind} {_used(used, limits[kind])}" for kind, used in summary["starts"].items()))

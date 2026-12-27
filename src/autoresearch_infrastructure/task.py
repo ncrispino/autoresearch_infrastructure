@@ -22,6 +22,7 @@ from .workspace_debug import Debug
 
 _LIMITS = {
     "candidates": "max_candidates",
+    "reviewer_replacements": "reviewer_replacements",
     "evaluations": "max_evaluations",
     "repeats": "selection_repeats",
     "parallel": "parallel_evaluations",
@@ -182,6 +183,9 @@ class RunSettings:
     ``[limits]``
         ``candidates`` and ``evaluations`` this run may use, ``repeats`` of each
         case per candidate, and ``parallel`` evaluations at a time.
+        ``reviewer_replacements`` is how many drafts the reviewer rejected may be
+        replaced without using up a candidate. It defaults to ``candidates``
+        when a reviewer is on; 0 counts every draft.
         ``evaluation_attempts``, 1 by default, is how many attempts one evaluation
         may take when the task's ``retry`` function calls its failures retryable.
         ``evaluations`` defaults to ``"unlimited"``: counted, without a limit.
@@ -227,8 +231,8 @@ class RunSettings:
         options. See ``ari.Sandbox``.
 
     Agent starts follow from the limits: at most one reviewer start for each
-    candidate, and up to ``researcher_attempts`` researcher starts for each
-    candidate except the baseline.
+    saved candidate, and up to ``researcher_attempts`` researcher starts for each
+    candidate except the baseline, and for each replacement used.
     """
 
     limits: Limits = Limits()
@@ -284,6 +288,12 @@ class RunSettings:
             raise ValueError("The reviewer defaults to the researcher's agent, whose timeout is over the "
                              "reviewer's 7200 seconds. Add a [reviewer] table with its own timeout")
         review = _review(data.get("review", {}), reviewer)
+        # A draft the reviewer rejects was never measured, so by default it can be replaced.
+        if reviewer is not None:
+            fields.setdefault("reviewer_replacements", fields.get("max_candidates", Limits.max_candidates))
+        elif fields.get("reviewer_replacements"):
+            raise ValueError("[limits] reviewer_replacements replaces drafts a reviewer rejected, "
+                             "but review is turned off")
         baseline = data.get("baseline", True)
         if type(baseline) is not bool:
             raise ValueError("baseline must be true or false")
@@ -304,14 +314,23 @@ class RunSettings:
     @property
     def starts(self) -> dict[str, int]:
         """The most agent starts this run may make, by kind. A failed start still counts."""
-        starts = {}
+        starts, replacements = {}, self.limits.reviewer_replacements
         if self.researcher:
-            starts["researcher"] = (self.limits.max_candidates - self.baseline) * self.researcher_attempts
+            starts["researcher"] = self.researcher_starts(replacements)
         if self.reviewer:
-            starts["reviewer"] = self.limits.max_candidates
+            starts["reviewer"] = self.limits.max_candidates + replacements
             if self.review["verdict_retries"]:
-                starts["reviewer_retry"] = self.limits.max_candidates * self.review["verdict_retries"]
+                starts["reviewer_retry"] = starts["reviewer"] * self.review["verdict_retries"]
         return starts
+
+    def researcher_starts(self, replaced: int) -> int:
+        """The researcher starts allowed once ``replaced`` rejected drafts were replaced.
+
+        A session replaces its own draft, but one may end before it does. The
+        replacement then needs a start of its own, which only a replacement
+        that was really granted allows.
+        """
+        return (self.limits.max_candidates - self.baseline + replaced) * self.researcher_attempts
 
     def identity(self) -> dict:
         return asdict(self)

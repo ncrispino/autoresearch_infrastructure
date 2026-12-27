@@ -21,8 +21,10 @@ from autoresearch_infrastructure import workspace_debug
 from autoresearch_infrastructure.file_limits import size as size_text
 from autoresearch_infrastructure.ledger import UNLIMITED
 from autoresearch_infrastructure.lifecycle import (
+    candidate_budget,
     evaluation_counts,
     fully_measured,
+    reviewer_rejections,
     unfinished_reasons,
     unfinished_text,
 )
@@ -1003,6 +1005,21 @@ def _mark_sealed(output: Path, records: list[dict]) -> None:
                     attempt["sealed_recorded"] = True
 
 
+def _candidate_budget(state: dict, session: dict, warnings: list[str]) -> tuple[dict | None, set[str]]:
+    """The run's candidate slots and the rejected drafts that used none. None when it replaces no drafts."""
+    config = state.get("config") if isinstance(state.get("config"), dict) else {}
+    limit, replacements = config.get("max_candidates"), config.get("reviewer_replacements")
+    if type(limit) is not int or type(replacements) is not int or replacements < 1:
+        return None, set()
+    baseline = "template" not in (session.get("spec") or {})
+    try:
+        return (candidate_budget(session, limit=limit, replacements=replacements, baseline=baseline),
+                set(reviewer_rejections(session, baseline=baseline)[:replacements]))
+    except (AttributeError, KeyError, TypeError):
+        warnings.append("The run's replaced drafts could not be counted, because its records are malformed")
+        return None, set()
+
+
 def _evidence_records(
     output: Path,
     evidence: dict,
@@ -1251,6 +1268,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
             raw_candidates = {}
             warnings.append(f"Session {session_id} has malformed candidates")
         active_contract = session.get("contract_hash")
+        budget, replaced = _candidate_budget(state, session, warnings)
         approach_counts: dict[str, int] = {}
         for candidate in raw_candidates.values():
             if not isinstance(candidate, dict):
@@ -1332,6 +1350,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                     "parent_id": candidate.get("parent_id"),
                     "status": candidate.get("status"),
                     "imported": candidate_id in imported,
+                    "replaced": candidate_id in replaced,
                     "proposal": proposal if isinstance(proposal, dict) else None,
                     "completed_valid_for_approach": approach_counts.get(approach, 0),
                     "created_at": _timestamp(candidate.get("created_at")),
@@ -1378,6 +1397,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                 "selected": session.get("selected", {}),
                 "contract_hash": session.get("contract_hash"),
                 "new_proposals": session.get("new_proposals", 0),
+                "candidate_budget": budget,
                 "valid_evaluated": session.get("valid_evaluated", 0),
                 "inputs": {
                     "opponent_hash": spec.get("opponent_hash"),

@@ -216,9 +216,9 @@ def test_the_reviewer_defaults_to_the_researchers_agent(example):
     with run.research as research:
         summary = launch.check_run(run)
         assert summary["review"] == "the task's validity function, then a reviewer"
-        # One review for every candidate, one researcher for every candidate after the baseline.
+        # One review and three researchers for every candidate and replacement, but no researcher for the baseline.
         assert summary["starts"] == {"researcher": 0, "reviewer": 0, "reviewer_retry": 0}
-        assert run.ledger.limits == {"researcher": 27, "reviewer": 10, "reviewer_retry": 20}
+        assert run.ledger.limits == {"researcher": 57, "reviewer": 20, "reviewer_retry": 40}
         assert research.validity.agent.name == "codex"
         assert research.validity.criteria == {"rule_1": "value.json holds one integer."}
 

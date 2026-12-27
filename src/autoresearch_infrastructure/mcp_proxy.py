@@ -124,7 +124,7 @@ def _channel() -> tuple[str | None, str | None]:
 
 def _saved_reply(candidate_id: str) -> dict:
     return {"candidate_id": candidate_id, "status": "evaluating", "next": None,
-            "note": "Your candidate is saved, and its review and evaluation finish without you. "
+            "note": "Your candidate is saved, and what is left of its review and evaluation finishes without you. "
                     "This was the session's one submission: stop now. Do not wait or poll for the result."}
 
 
@@ -182,7 +182,7 @@ def _feedback(value: dict) -> dict:
         return value
     result = {key: value[key] for key in (
         "candidate_id", "status", "source_hash", "contract_hash", "selected", "remaining_evaluations",
-        "next", "stopped",  # whether this session may submit again, and from which candidate
+        "candidate_budget", "next", "stopped",  # whether this session may submit again, and from which candidate
     ) if key in value}
     if "error" in value:
         result["error"] = value["error"]

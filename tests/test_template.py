@@ -106,7 +106,9 @@ def test_a_template_costs_nothing_so_one_candidate_is_one_real_solution(example,
     summary = example.search(opened, [8])
     assert summary["status"] == "completed" and summary["selected"] == "candidate-0001" and summary["improved"]
     assert summary["starts"] == {"researcher": 1, "reviewer": 1, "reviewer_retry": 0} and len(example.reviews) == 1
-    assert summary["budget"]["candidates"] == {"limit": 1, "used": 1, "remaining": 0, "including_baseline": False}
+    assert summary["budget"]["candidates"] == {"limit": 1, "used": 1, "remaining": 0, "including_baseline": False,
+                                               "saved": 1, "reviewer_rejections": 0,
+                                               "replacements": {"limit": 1, "used": 0, "remaining": 1}}
     assert summary["budget"]["evaluations"]["used"] == 1
     assert summary["template"] == {"id": "seed", "source_hash": opened.research.seed_hash}
     assert summary["candidates"][0]["parent_id"] == "seed"
@@ -212,9 +214,9 @@ def test_extending_and_reevaluating_keep_the_way_a_run_started(example):
 def test_settings_that_need_a_baseline_are_refused_without_one():
     agent = {"name": "codex", "model_name": "openai/fixture"}
     parse = ari.RunSettings.parse
-    assert parse({"baseline": False, "researcher": agent}).starts["researcher"] == 30
-    assert parse({"researcher": agent}).starts["researcher"] == 27
-    assert parse({"researcher": {**agent, "max_attempts": 1}}).starts["researcher"] == 9
+    assert parse({"baseline": False, "researcher": agent}).starts["researcher"] == 60  # half of them for replacements
+    assert parse({"researcher": agent}).starts["researcher"] == 57
+    assert parse({"researcher": {**agent, "max_attempts": 1}}).starts["researcher"] == 19
     for review in ({"trust_seed": True}, {"rejected_baseline": "continue"}):
         with pytest.raises(ValueError, match="is about the baseline"):
             parse({"baseline": False, "researcher": agent, "review": review})
