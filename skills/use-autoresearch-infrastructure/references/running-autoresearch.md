@@ -17,7 +17,7 @@ Run settings have these tables:
 
 | Table | Holds |
 | --- | --- |
-| `[limits]` | `candidates`, `evaluations`, `repeats` and `parallel` |
+| `[limits]` | `candidates`, `reviewer_replacements`, `evaluations`, `repeats` and `parallel` |
 | `[researcher]` | The agent that proposes candidates. Leave it out to propose them yourself with `ari record`. |
 | `[reviewer]` | The agent that judges each candidate against the task's instructions |
 | `[probes]` | How often a researcher may use each of the task's probes before each submission |
@@ -99,7 +99,8 @@ the number of proposals you want and `C` the number of cases.
 
 | `[limits]` key | Set it to |
 | --- | --- |
-| `candidates` | At least `P + 1`, for the baseline, or `P` with `baseline = false`. Rejected candidates count too. |
+| `candidates` | At least `P + 1`, for the baseline, or `P` with `baseline = false`. |
+| `reviewer_replacements` | How many drafts the reviewer rejected may be replaced without using up a candidate. It defaults to `candidates`; 0 makes every rejected draft count. |
 | `evaluations` | Leave it out for no limit, so `candidates` and `repeats` bound the run. To cap the total, at least `candidates × C × repeats`. |
 | `repeats` | How many times each candidate is measured on each case. The default is 1. |
 | `parallel` | How many evaluations run at a time. The default is 1. |
@@ -117,8 +118,8 @@ follow from the limits:
 
 | Start kind | Most starts in one run directory |
 | --- | --- |
-| `researcher` | `candidates - 1`, or `candidates` with `baseline = false` |
-| `reviewer` | `candidates`, because the baseline is reviewed too. With `trust_seed = true` under `[review]` the unchanged baseline uses none. |
+| `researcher` | `candidates - 1`, or `candidates` with `baseline = false`, plus the replacements used, times `max_attempts` |
+| `reviewer` | `candidates` plus `reviewer_replacements`, because the baseline is reviewed too. With `trust_seed = true` under `[review]` the unchanged baseline uses none. |
 | `solver_trial` | `evaluations`, in a task built with `ari.bases` |
 | `solver_session` | `evaluations` × `max_sessions`, in an `ari.bases.harbor_harness` task |
 
@@ -211,7 +212,8 @@ Then use one of two commands:
   call records the baseline.
 - `ari run` measures the baseline, unless the settings say `baseline = false`, then starts researchers until a budget runs
   out. Each researcher starts from the selected candidate, which is the best
-  valid, fully measured candidate so far, and may submit one candidate. This
+  valid, fully measured candidate so far, and may submit one candidate, or fix and
+  resubmit a draft the reviewer rejected. This
   command may incur charges, so run it only with the user's approval.
 
 ```sh

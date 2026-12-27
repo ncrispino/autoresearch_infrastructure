@@ -92,12 +92,14 @@ has more on images and credentials.
 # Validate the task and the settings. Starts and builds nothing.
 ari check examples/curve-fitting --output runs/live-curve
 
-# Up to three researcher starts, if the first two fail, and two reviewer starts. This costs money.
+# Normally one researcher start and two reviewer starts. This costs money.
 ari run examples/curve-fitting --output runs/live-curve
 ```
 
-With the supplied settings a run makes at most three researcher starts of five
-minutes each, normally one, and two reviewer starts of two minutes each. The settings also limit each
+With the supplied settings a run normally makes one researcher start of up to five
+minutes and two reviewer starts of up to two minutes each. A researcher that submits nothing is
+retried up to twice. A draft the reviewer rejects can be replaced, up to twice in the run, and
+each replacement adds a review. The settings also limit each
 agent's turns and output tokens. None of these is a cap on cost. If you choose
 another agent, set the limits that agent supports.
 

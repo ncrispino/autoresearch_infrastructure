@@ -81,7 +81,7 @@ def test_curve_live_settings_open_without_credentials_or_starts(tmp_path):
     summary = json.loads(result.stdout)
     assert summary["starts"] == {"researcher": 0, "reviewer": 0, "reviewer_retry": 0}
     assert summary["review"] == "the task's validity function, then a reviewer"
-    assert summary["budget"]["reviews"]["limit"] == 2
+    assert summary["budget"]["reviews"]["limit"] == 4  # two candidates and two replacements
     plan = json.loads((tmp_path / "live/plan.json").read_text())
     assert plan["settings"]["limits"]["max_candidates"] == plan["settings"]["limits"]["max_evaluations"] == 2
     assert plan["settings"]["researcher"]["override_timeout_sec"] == 300

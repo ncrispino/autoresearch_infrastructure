@@ -185,6 +185,8 @@ def _row(research: Research, candidate_id: str) -> dict:
         "reasons": list(evidence.get("validity", {}).get("reasons", record.get("reasons", []))),
         # "check", "reviewer", or "trusted_seed" for starting files that no reviewer judged.
         "decided_by": evidence.get("validity", {}).get("decided_by"),
+        # Rejected by the reviewer and replaced, so it used up no candidate.
+        **({"replaced": True} if candidate_id in research.replaced_candidates else {}),
         # Set when validity could not be decided, such as an unreadable verdict: the candidate was not judged.
         "review_error": evidence.get("validity", {}).get("controller_error"),
         "evaluation": "incomplete" if evaluation == "completed" and not measured else evaluation,
@@ -676,7 +678,9 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
     """Measure the baseline, then let researchers propose until a budget runs out.
 
     Each researcher starts from the selected candidate and may submit one new
-    candidate, or several in one session when the task's memory says so. Rerunning the command continues with whatever budget is left.
+    candidate, or several in one session when the task's memory says so. A session
+    whose draft the reviewer rejects fixes it and submits again, while
+    ``reviewer_replacements`` are left. Rerunning the command continues with whatever budget is left.
 
     The baseline must be valid and fully measured: an evaluation returned with
     ``completed=False`` stops the run, while a later candidate with one is only
@@ -728,11 +732,16 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                     preloaded=run.preloaded, view=research.root / "agent/view",
                 )
 
-            def advance():
-                """After a submission in a continuing session: the next parent, or why there is none."""
+            def advance(keep=False):
+                """After a submission in a continuing session: the next parent, or why there is none.
+
+                ``keep`` leaves the files alone, for a researcher that replaces its rejected draft.
+                """
                 blocked = _exhausted(run, panel, starting=False)
                 if blocked is not None:
                     raise StopIteration(blocked)
+                if keep:
+                    return parent
                 following = research.next_parent
                 reset_candidate(research, following)
                 return following
@@ -740,7 +749,8 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
             start, history, manifest = view(parent)
             start = replace(start, context=any(run.context.iterdir()),
                             candidate_at=run.task.environment.candidate_at, baseline=settings.baseline,
-                            probes=tuple(run.probes.describe()) if run.probes else ())
+                            probes=tuple(run.probes.describe()) if run.probes else (),
+                            replacements=research.candidate_budget()["replacements"]["remaining"])
             try:
                 prompt = present_start(inputs, start)
                 if not isinstance(prompt, str) or not prompt.strip():
@@ -861,9 +871,11 @@ def _exhausted(run: OpenRun, panel: int, starting: bool = True) -> str | None:
             f"{m.name} {values[m.name]:g}" for m, _ in research.objective.target)
         # The target does not change the ranking, so another candidate may still be selected.
         return reason if met == selected else f"{reason}; {selected} ranks higher and stays selected"
-    if starting and ledger.remaining("researcher") < 1:
+    budget = research.candidate_budget()
+    if starting and (ledger.remaining("researcher") < 1 or ledger.snapshot()["counts"]["researcher"]
+                     >= run.settings.researcher_starts(budget["replacements"]["used"])):
         return "researcher starts used"
-    if research.proposals >= run.settings.limits.max_candidates:
+    if budget["remaining"] < 1:
         return "candidate limit reached"
     if research.available_trial_start_capacity < panel:
         return "too few evaluations left for another candidate"

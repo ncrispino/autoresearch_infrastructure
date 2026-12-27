@@ -228,6 +228,8 @@ class Start:
     ``parent_id`` is ``"seed"`` until a candidate is selected.
     ``probes`` describes each probe the researcher may run: its ``name``,
     ``description``, ``limit`` before each submission, and ``input`` file, if any.
+    ``replacements`` is how many drafts the reviewer rejects may still be replaced
+    in this run without using up a candidate. The session that wrote one replaces it.
     """
 
     number: int
@@ -244,6 +246,7 @@ class Start:
     layout: str = "compact"
     baseline: bool = True
     probes: tuple[dict, ...] = ()
+    replacements: int = 0
 
 
 def present(inputs: ResearcherInputs, start: Start) -> str:

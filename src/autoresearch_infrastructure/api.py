@@ -268,6 +268,11 @@ class Limits:
 
     ``max_candidates``
         Candidates that may be saved, including the baseline.
+    ``reviewer_replacements``
+        How many saved candidates a reviewer rejected may be replaced, so that they
+        do not use up ``max_candidates``. At most ``max_candidates`` plus this many
+        are saved. The default, 0, counts every candidate. ``ari run`` sets it
+        from ``[limits]``, where the default is the number of candidates.
     ``max_evaluations``
         Evaluations that may start. The default, ``"unlimited"``, counts them
         without a limit, since candidates and repeats already bound the work. A
@@ -289,10 +294,13 @@ class Limits:
     selection_repeats: int = 1
     parallel_evaluations: int = 1
     evaluation_attempts: int = 1
+    reviewer_replacements: int = 0
 
     def __post_init__(self):
+        if type(self.reviewer_replacements) is not int or self.reviewer_replacements < 0:
+            raise ValueError("The limit on reviewer replacements must be a nonnegative integer")
         if any(type(v) is not int or v < 1 for name, v in asdict(self).items()
-               if name != "max_evaluations" or v != UNLIMITED):
+               if name != "reviewer_replacements" and (name != "max_evaluations" or v != UNLIMITED)):
             raise ValueError('Limits must be positive integers; only the evaluation limit may be "unlimited"')
         if self.selection_repeats > self.max_repeats or self.parallel_evaluations > 128:
             raise ValueError("Invalid repeat or parallel limit")

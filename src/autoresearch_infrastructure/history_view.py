@@ -43,6 +43,7 @@ def index(research, visible: list[str]) -> dict:
     return {
         "objective": research.objective.identity(),
         "selected_candidate": research.selected if research.selected in visible else None,
+        **({"candidate_budget": research.candidate_budget()} if research.config.reviewer_replacements else {}),
         "candidates": [_index_entry(research, candidate_id) for candidate_id in visible],
     }
 
@@ -61,6 +62,8 @@ def _index_entry(research, candidate_id: str) -> dict:
         "metrics": evidence.get("metrics") if completed else None,
         "feasible": evidence.get("feasible") if completed else None,
     }
+    if candidate_id in research.replaced_candidates:
+        entry["replaced"] = True  # rejected by the reviewer without using up a candidate
     if completed and evidence.get("constraint_failures"):
         entry["constraint_failures"] = evidence["constraint_failures"]
     if not completed and evidence.get("error"):

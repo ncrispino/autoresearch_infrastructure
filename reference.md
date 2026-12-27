@@ -103,7 +103,8 @@ above them, `reviewer = false` and `baseline = false`:
 
 | `[limits]` key | Default | Meaning |
 | --- | --- | --- |
-| `candidates` | 10 | Candidates the run may save, including the baseline. |
+| `candidates` | 10 | Candidates the run may use, including the baseline. |
+| `reviewer_replacements` | the value of `candidates`, or 0 without a reviewer | Drafts the reviewer rejected that may be replaced without using up a candidate. 0 turns this off. See [Replace rejected drafts](#replace-rejected-drafts). |
 | `evaluations` | `"unlimited"` | Evaluations the run may start. See [The evaluation limit](#the-evaluation-limit). |
 | `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. See [Repeats](#repeats). |
 | `parallel` | 1 | Evaluations that run at the same time. |
@@ -120,11 +121,11 @@ tables. Then the task's `validity` function alone decides validity. Settings tha
 `[researcher]`, no `[reviewer]` and no `reviewer = false` are refused, and so is
 running without a settings file.
 
-The limits also fix the agent starts: at most one reviewer start for each candidate, and
-up to `[researcher].max_attempts` researcher starts, 3 by default, for each candidate after the
-baseline.
+The limits also fix the agent starts: at most one reviewer start for each candidate and
+replacement, and up to `[researcher].max_attempts` researcher starts, 3 by default, for each
+candidate after the baseline and each replacement used.
 Verdict retries have
-their own `reviewer_retry` starts, `verdict_retries` for each candidate, so they
+their own `reviewer_retry` starts, `verdict_retries` for each review, so they
 never use a start meant for a later candidate. See
 [Starts and the ledger](#starts-and-the-ledger).
 
@@ -544,6 +545,33 @@ tampering with a run's staged context blocks resume.
 The exit status is 0 on success, 1 when a recorded candidate was not measured or
 a run failed or paused, and 2 when the task or settings could not be opened.
 
+### Replace rejected drafts
+
+A draft that the reviewer rejects was never evaluated, so by default it does not use up a
+candidate. `reviewer_replacements` under `[limits]` says how many times that may happen. It
+defaults to `candidates`: with `candidates = 10` a run saves at most 20 drafts and uses at
+most 10 candidates. Up to twice as many drafts may then be written and reviewed. Write 0
+to count every draft.
+
+- **The same session fixes the draft.** Its files stay as they are, the reply gives the reviewer's
+  reasons, and `next` says that the draft may be replaced. The researcher edits and submits
+  again. The next candidate then starts in the usual way: in a new session, or in the same
+  one when the task's `Memory` continues the conversation.
+- **The session waits for each review** while replacements are left, and that time counts
+  against the researcher's timeout. Allow for the reviewer's timeout when you set it.
+- **A session that ends without fixing its draft** leaves the replacement to the next session, which
+  starts from the selected candidate. Each replacement used allows `max_attempts` more researcher starts.
+- **Only a reviewer's final rejection counts,** and only before any evaluation started. The
+  baseline, a rejection by the task's `validity` function, a review that could not
+  finish, a rejected candidate that was measured, and a failed or incomplete
+  evaluation all use a candidate. So does every candidate that `ari import` records again.
+- **Every rejected draft is kept,** with its own ID, files, verdict and transcript.
+
+The number used is worked out from the saved verdicts, so running a command again never grants
+the same replacement twice. The summary's `budget.candidates`, `/history/index.json`, the reply to
+a submission and the viewer show candidates `saved` and `used`, `reviewer_rejections` and `replacements`.
+A run directory opened by an earlier version cannot be continued with this one, as after any package change, so no saved run changes its limits.
+
 ### Extend a finished run
 
 Three ways to reuse a run differ in what they keep:
@@ -560,7 +588,8 @@ ari run examples/curve-fitting --output runs/curve-more
 ```
 
 The limits in `more.toml` are cumulative totals, not additions, and may not be
-lower than the source's. Every start the source used, including failed starts
+lower than the source's. That includes `reviewer_replacements`, which also covers drafts the
+reviewer rejected in the source. Every start the source used, including failed starts
 and starts of unknown cost, stays counted. The next researcher starts from the
 imported selected candidate and sees the imported history under `/history`.
 
@@ -656,7 +685,7 @@ arguments are:
 | --- | --- |
 | `validity` | A validity function, an `LLMValidity` or a `FileValidity`. See [Validity](#validity). |
 | `evaluation_config` | JSON data that names fixed inputs that are not code, such as a dataset version. |
-| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations` and `max_repeats`, the most repeats one candidate may have (default 3). |
+| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations`, `max_repeats`, the most repeats one candidate may have (default 3), and `reviewer_replacements`, 0 by default here. See [Replace rejected drafts](#replace-rejected-drafts). |
 | `tasks` | The case names. |
 | `conditions` | Optional names of a second dimension. Every case is evaluated under every condition. |
 | `metrics` | Every `Metric` the evaluator returns. Optional when the objective names them all. |
@@ -727,6 +756,7 @@ retries evaluations that failed or were interrupted, unless the experiment has a
 | `research.candidate_files(id)` | The read-only directory of a saved candidate. |
 | `research.evaluation_artifacts(id)` | A tuple of integrity-checked `EvaluationArtifact` records for completed attempts. Each record names its case, condition, repeat, attempt number, researcher-visible `artifacts`, and optional trusted `private_artifacts`. Private evidence is sealed with the result but never mounted in `/history`. Failed or interrupted attempts are omitted; changed evidence raises `ValueError`. |
 | `research.reset_workspace(id)` | Replaces the workspace with a saved candidate's files. |
+| `research.replaced_candidates` | The IDs of rejected candidates that used no candidate slot. |
 | `research.budget_summary()` | Limits, use and remainder for candidates, evaluations, reviews and ledgers. |
 
 ### Resume
@@ -1197,9 +1227,9 @@ follow from the run settings:
 
 | Kind | Used by | Limit |
 | --- | --- | --- |
-| `researcher` | Each researcher start. | `candidates` minus one (or `candidates` with `baseline = false`), multiplied by `[researcher].max_attempts`, 3 by default. |
-| `reviewer` | Each review. | `candidates`, also with `trust_seed`, where the baseline uses none. |
-| `reviewer_retry` | Each extra start that fixes an unreadable verdict. | `candidates` times `verdict_retries`. |
+| `researcher` | Each researcher start. | `candidates` minus one (or `candidates` with `baseline = false`), plus `reviewer_replacements`, multiplied by `[researcher].max_attempts`, 3 by default. The starts for a replacement can be used only once it is granted. |
+| `reviewer` | Each review. | `candidates` plus `reviewer_replacements`, also with `trust_seed`, where the baseline uses none. |
+| `reviewer_retry` | Each extra start that fixes an unreadable verdict. | The `reviewer` limit times `verdict_retries`. |
 | `solver_trial` | Each Harbor trial that a Harbor evaluator runs. | Named by the task. |
 | `solver_session` | Each solver session inside a `HarborHarnessEvaluator` trial. | Named by the task. |
 
@@ -1722,7 +1752,8 @@ verified integrations.
 `ari.CodingAgent(agent=..., image=...)` runs one Harbor agent as a researcher.
 `search.propose` uses one `researcher` start, resets the workspace to the parent
 candidate, runs the agent and accepts one submission, or several with
-`submissions=`.
+`submissions=`. With `reviewer_replacements` left, the session may also replace drafts
+the reviewer rejects.
 
 ```python
 from autoresearch_infrastructure.search import propose, researcher_prompt

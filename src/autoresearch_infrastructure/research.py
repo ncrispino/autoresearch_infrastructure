@@ -33,7 +33,14 @@ from .api import (
 )
 from .file_limits import NO_LIMITS, FileLimits
 from .ledger import StartLedger, capacity, shown
-from .lifecycle import PAUSED, EvaluationLifecycle, fully_measured
+from .lifecycle import (
+    PAUSED,
+    EvaluationLifecycle,
+    candidate_budget,
+    fully_measured,
+    rejected_by_reviewer,
+    reviewer_rejections,
+)
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .review import LLMValidity, ReviewerExecutionError
 from .snapshots import record_snapshot
@@ -309,7 +316,7 @@ class Research(EvaluationLifecycle):
         ):
             raise ValueError("The source has an interrupted evaluation; resume it to completion first")
         previous = state["config"]
-        for name in ("max_candidates", "max_evaluations"):
+        for name in ("max_candidates", "max_evaluations", "reviewer_replacements"):
             if capacity(getattr(self.config, name)) < capacity(previous[name]):
                 raise ValueError(f"An extension cannot lower {name} below the source's {previous[name]}")
         receipt = _import_receipt(source)
@@ -376,6 +383,17 @@ class Research(EvaluationLifecycle):
         """Recorded candidates, including the baseline."""
         return self._session(_SESSION)["new_proposals"]
 
+    def candidate_budget(self) -> dict:
+        """Candidate slots used and left, the candidates saved, and the replacements for reviewer rejections."""
+        return candidate_budget(self._session(_SESSION), limit=self.config.max_candidates,
+                                replacements=self.config.reviewer_replacements, baseline=self.baseline)
+
+    @property
+    def replaced_candidates(self) -> list[str]:
+        """The candidates a reviewer rejected that use no candidate slot, within ``reviewer_replacements``."""
+        return reviewer_rejections(self._session(_SESSION), baseline=self.baseline)[
+            :self.config.reviewer_replacements]
+
     @property
     def template(self) -> dict | None:
         """The unscored starting files: their parent ID and hash. None when they are measured as a baseline."""
@@ -413,9 +431,7 @@ class Research(EvaluationLifecycle):
 
         A rejection by a validity function, or a review that could not finish, is not one.
         """
-        validity = self.evidence(candidate_id).get("validity", {})
-        return validity.get("verdict") == "invalid" and validity.get("decided_by") == "reviewer" and (
-            not validity.get("controller_error"))
+        return rejected_by_reviewer(self.evidence(candidate_id))
 
     def unfinished(self) -> list[str]:
         """Valid candidates whose evaluation can still go on or is paused, in order."""
@@ -615,9 +631,7 @@ class Research(EvaluationLifecycle):
                 "max_repeats": limits.max_repeats,
                 "evaluations_for_selection": cases * limits.selection_repeats,
                 "candidates": {
-                    "limit": limits.max_candidates,
-                    "used": self.proposals,
-                    "remaining": limits.max_candidates - self.proposals,
+                    **self.candidate_budget(),
                     "including_baseline": self.baseline,
                 },
                 "evaluations": {
@@ -643,6 +657,7 @@ class Research(EvaluationLifecycle):
         measure_rejected=False,
         allow_duplicate=False,
         on_saved=None,
+        on_accepted=None,
     ) -> dict:
         """Save the workspace as a new candidate, or add repeats to a saved one.
 
@@ -657,7 +672,11 @@ class Research(EvaluationLifecycle):
         not evaluated.
 
         ``on_saved`` is called with a new candidate's ID once its files are saved,
-        before its review and evaluation.
+        before its review and evaluation. ``on_accepted`` is called with it once
+        its review accepted it, before its evaluation.
+
+        A candidate that a reviewer rejected uses no candidate slot while
+        ``reviewer_replacements`` are left. The result then has ``replaced`` set.
         """
         self._require_owner()
         if type(total_repeats) is not int or not 1 <= total_repeats <= self.config.max_repeats:
@@ -673,7 +692,7 @@ class Research(EvaluationLifecycle):
             self._display.start_panel()
             try:
                 result = self._record(session_id, candidate, total_repeats, parent_id, proposal, measure_rejected,
-                                      allow_duplicate, on_saved)
+                                      allow_duplicate, on_saved, on_accepted)
                 self._notify(_final_stage(result), measured=result["evidence"])
                 return result
             except BaseException:
@@ -683,9 +702,10 @@ class Research(EvaluationLifecycle):
                 self._recording = False
 
     def _record(self, session_id, candidate, repeats, parent_id, proposal, measure_rejected=False,
-                allow_duplicate=False, on_saved=None):
+                allow_duplicate=False, on_saved=None, on_accepted=None):
         session = self._session(session_id)
-        if candidate == "workspace":
+        created = candidate == "workspace"
+        if created:
             candidate = self._save_workspace(session, parent_id, proposal, allow_duplicate)
             if on_saved is not None:
                 on_saved(candidate)
@@ -702,6 +722,10 @@ class Research(EvaluationLifecycle):
         # A review that failed inside the controller is retried; a verdict is final.
         if evidence is None or evidence["validity"].get("controller_error"):
             evidence = self._review(record, path)
+        if created and on_accepted is not None and evidence["validity"]["verdict"] == "valid":
+            on_accepted(candidate)
+        if measure_rejected and candidate in self.replaced_candidates:
+            self._require_slot_to_measure()
         if evidence["validity"]["verdict"] == "valid" or (
             measure_rejected and self.rejected_by_reviewer(candidate)
         ):
@@ -716,10 +740,21 @@ class Research(EvaluationLifecycle):
             "evidence": evidence,
             "selected": session["selected"].get(self.contract_hash),
             "remaining_evaluations": shown(self.remaining_trial_starts),
+            **({"candidate_budget": self.candidate_budget()} if self.config.reviewer_replacements else {}),
+            **({"replaced": True} if candidate in self.replaced_candidates else {}),
         }
 
+    def _require_slot_to_measure(self) -> None:
+        """Measuring a replaced candidate makes it use a slot again, so one must be free.
+
+        With more rejections than replacements, another rejected one takes its place.
+        """
+        budget = self.candidate_budget()
+        if budget["reviewer_rejections"] <= budget["replacements"]["used"] and budget["remaining"] < 1:
+            raise ValueError("This rejected candidate was replaced, and no candidate is left to measure it with")
+
     def _save_workspace(self, session, parent_id, proposal, allow_duplicate=False) -> str:
-        if session["new_proposals"] >= self.config.max_candidates:
+        if self.candidate_budget()["remaining"] < 1:
             raise ValueError("Candidate proposal limit reached")
         if proposal is not None and not isinstance(proposal, dict):
             raise ValueError("proposal must be JSON metadata")
@@ -1029,7 +1064,7 @@ class Research(EvaluationLifecycle):
 
     def _write_history_index(self) -> None:
         """Publish ``history/index.json`` for researchers; the controller never reads it back."""
-        candidates = []
+        candidates, replaced = [], set(self.replaced_candidates)
         for record in self.candidates.values():
             evidence = self.evidence(record["id"])
             validity = evidence.get("validity", {})
@@ -1046,6 +1081,7 @@ class Research(EvaluationLifecycle):
                 "parent_id": record["parent_id"],
                 "proposal": record["proposal"],
                 "status": record["status"],
+                **({"replaced": True} if record["id"] in replaced else {}),
                 "validity": {
                     "verdict": validity.get("verdict"),
                     "reasons": validity.get("reasons", record.get("reasons", [])),
@@ -1076,6 +1112,7 @@ class Research(EvaluationLifecycle):
         write_json(self.root / "history/index.json", {
             "objective": self.objective.identity(),
             "selected_candidate": self.selected,
+            **({"candidate_budget": self.candidate_budget()} if self.config.reviewer_replacements else {}),
             "candidates": candidates,
         })
 
@@ -1122,7 +1159,8 @@ class Research(EvaluationLifecycle):
             self._display.publish(
                 stage,
                 candidates_recorded=self.proposals,
-                candidate_limit=self.config.max_candidates,
+                # A replaced candidate keeps its number, so the last number grows with each one.
+                candidate_limit=self.config.max_candidates + len(self.replaced_candidates),
                 evaluations_started=self.state["solver_trial_starts"],
                 evaluation_limit=self.config.max_evaluations,
                 selected=self.selected,
