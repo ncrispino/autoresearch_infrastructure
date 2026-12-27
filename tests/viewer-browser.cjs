@@ -50,7 +50,7 @@ const fs = require("fs");
       .click();
     await tab("Result");
     const refused = await page.locator("#detail").innerText();
-    if (!/Invalid/.test(refused) || !refused.includes("Items must be distinct catalog entries"))
+    if (!/Rejected/.test(refused) || !refused.includes("Items must be distinct catalog entries"))
       throw Error("Missing invalid verdict or its reason");
     await page
       .getByRole("button", { name: "candidate-0004", exact: true })

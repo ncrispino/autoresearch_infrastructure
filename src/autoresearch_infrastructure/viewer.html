@@ -678,16 +678,28 @@
     // Why one evaluation has no finished measurement, when ARI knows more than its last error.
     const REASONS = { paused: "Needs your decision", attempts_used: "Attempts used up", final: "Not retried",
       no_budget: "No evaluations left to retry", waiting: "Waiting to be retried", interrupted: "Interrupted" };
+    // What a run that is still going does with a candidate right now.
+    const ACTIVITY = { checking: "Being checked", waiting: "Waiting to be evaluated", evaluating: "Being evaluated" };
     // One word for how a candidate stands in the current setup. Each has its own mark, so color is never needed.
-    function standing(e) {
+    function standing(e, activity) {
+      if (ACTIVITY[activity]) return { key: "unreviewed", mark: "…", word: ACTIVITY[activity] };
       if (e?.validity_record?.controller_error) return { key: "unreviewed", mark: "○", word: "Not judged" };
-      if (e?.validity === "invalid") return { key: "invalid", mark: "✕", word: "Invalid" };
+      if (e?.validity === "invalid") return { key: "invalid", mark: "✕", word: "Rejected" };
       if (e?.validity !== "valid") return { key: "unreviewed", mark: "○", word: "No verdict" };
       if (e.evaluation && e.evaluation !== "completed")
         return { key: "unreviewed", mark: "○", word: "Incomplete evaluation" };
       return e.feasible === false && e.constraint_failures?.length
         ? { key: "limit", mark: "!", word: "Limit failed" }
         : { key: "valid", mark: "✓", word: "Valid" };
+    }
+    // Why a candidate has no finished evaluation, for the line under its status.
+    function evaluationNote(e, activity) {
+      if (activity || !e || e.evaluation === "completed") return null;
+      if (e.validity === "invalid" && !e.validity_record?.controller_error && e.evaluation === "not_started")
+        return { reviewer: "by the reviewer, so not evaluated", check: "by the task's check, so not evaluated" }[
+          e.validity_record?.decided_by] || "so not evaluated";
+      if (e.evaluation === "running") return "evaluation stopped before it finished";
+      return finishedText(e) || "evaluation " + words(e.evaluation || "not recorded");
     }
     // How the candidate's measurement compares, by the first metric of the objective on which the two differ.
     function comparison(s, a, b) {
@@ -943,7 +955,7 @@
         const status = ["valid", "invalid"].includes(verdict) ? verdict : "unreviewed";
         counts[status]++; return { c, status };
       });
-      const labels = { valid: "Valid", invalid: "Invalid", unreviewed: "No verdict" };
+      const labels = { valid: "Valid", invalid: "Rejected", unreviewed: "No verdict" };
       const summary = build("div", "outcome-counts"), bar = build("div", "outcome-bar");
       for (const [status, count] of Object.entries(counts)) {
         const text = build("span", status, `${labels[status]}: ${count}`); text.dataset.outcome = status;
@@ -1010,12 +1022,13 @@
       const columns = [...present].sort((a, b) => rank(a) - rank(b)).slice(0, TABLE_METRICS);
       const first = start && currentEvidence(s, start), from = measured(first) ? measurement(primary, first) : undefined;
       const rows = s.candidates.map((c, index) => {
-        const e = currentEvidence(s, c), state = standing(e), idea = c.proposal?.hypothesis;
+        const e = currentEvidence(s, c), state = standing(e, c.activity), idea = c.proposal?.hypothesis;
         const open = el("button", c.id);
         open.onclick = event => { event.stopPropagation(); openCandidate(s, c); };
         const notes = [c.imported && "imported", c.replaced && "replaced, used no candidate",
-          c.status !== (e?.validity ?? null) && "status " + words(c.status),
-          e && e.evaluation !== "completed" && (finishedText(e) || "evaluation " + words(e.evaluation || "not recorded"))].filter(Boolean);
+          !c.activity && c.status !== (e?.validity ?? null) &&
+            (c.status === "proposed" ? "the check did not finish" : "status " + words(c.status)),
+          evaluationNote(e, c.activity)].filter(Boolean);
         const cell = (name, ...children) => {
           const td = build("td", "", ...children); td.dataset.name = name; return td;
         };
@@ -1670,12 +1683,12 @@
       if (!c) return null;
       const e = currentEvidence(shown, c), { primary } = metricChoices(shown), value = measurement(primary, e);
       const open = el("button", "Open " + id); open.onclick = () => openCandidate(shown, c);
-      return build("div", "record", build("span", "muted", "Current record"), stateTag(standing(e)),
+      return build("div", "record", build("span", "muted", "Current record"), stateTag(standing(e, c.activity)),
         selectedId(shown) === id && chosenTag(), numeric(value) && build("span", "", primary.name + " ", numberText(value)), open);
     }
     function sessionTitle(session) {
       const submitted = session.submissions?.map(item => {
-        const c = findCandidate(item.candidate_id), state = c && standing(currentEvidence(shown, c));
+        const c = findCandidate(item.candidate_id), state = c && standing(currentEvidence(shown, c), c.activity);
         return (item.candidate_id || "an unnamed candidate") +
           (state && state.key !== "valid" ? ` (${state.word.toLowerCase()})` : "");
       });
@@ -2014,10 +2027,16 @@
       if (failures.length)
         block(stateTag({ key: "limit", mark: "!", word: "Limit failed" }),
           failures.length > 1 && build("span", "muted", ` · ${failures.length} times`), ...reasonList(failures, 3));
-      if (e.evaluation !== "completed")
-        block(stateTag({ key: "unreviewed", mark: "○", word: "Evaluation " + words(e.evaluation || "not recorded") }),
+      const current = e.contract === s.contract_hash, activity = current ? c.activity : null;
+      const rejected = e.validity === "invalid" && !record.controller_error && e.evaluation === "not_started";
+      if (activity) block(stateTag(standing(e, activity)));
+      else if (rejected) block(stateTag({ key: "unreviewed", mark: "–", word: "Not evaluated" }),
+        build("span", "muted", " · a rejected candidate is not evaluated"));
+      else if (e.evaluation !== "completed")
+        block(stateTag({ key: "unreviewed", mark: "○", word: e.evaluation === "running"
+          ? "Evaluation stopped before it finished" : "Evaluation " + words(e.evaluation || "not recorded") }),
           finishedText(e) && build("span", "muted", ` · no score, ${finishedText(e)}`));
-      if (e.contract === s.contract_hash) {
+      if (current) {
         const chosen = selectedId(s);
         const best = s.candidates.find(x => x.id === chosen), next = best === c && runnerUp(s, c);
         if (best === c) block(chosenTag(), next && build("span", "muted", " · next best is " + next.id),
@@ -2167,7 +2186,7 @@
       const nav = build("nav", "", all, step("Previous", s.candidates[index - 1]),
         step("Next", s.candidates[index + 1]));
       nav.setAttribute("aria-label", "Candidates");
-      const state = standing(current), panels = [];
+      const state = standing(current, c.activity), panels = [];
       const openTrace = sha => {
         const node = [...d.querySelectorAll("#agent-traces .trace")].find(x => x.dataset.sha256 === sha);
         if (!node) return;
@@ -2181,7 +2200,9 @@
       panels.push(["result", "Result", null, build("div", "",
         build("div", "why", proposalView(c), records.length ? verdictView(s, c, records[0])
           : build("div", "", el("h3", "Verdict"), stateTag(state),
-            build("p", "muted", "No review or evaluation is recorded for this candidate."))),
+            build("p", "muted", c.activity
+              ? "The run is working on this candidate. Reload the page to see its result."
+              : "No review or evaluation is recorded for this candidate."))),
         ...records.flatMap((e, i) => [setup(e), i > 0 && verdictView(s, c, e), metricsView(s, c, e), imagesView(e)]))]);
       panels.push(["changes", "Changes", null, changesPanel(c)]);
       panels.push(["cases", "Evaluations", records.reduce((n, e) => n + e.cells.length, 0), build("div", "",

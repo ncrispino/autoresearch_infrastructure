@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import fcntl
 import hashlib
 import json
 import math
@@ -1020,6 +1021,52 @@ def _candidate_budget(state: dict, session: dict, warnings: list[str]) -> tuple[
         return None, set()
 
 
+def _is_running(output: Path) -> bool:
+    """Whether a controller holds the run open now, by the lock it keeps until it closes or dies."""
+    try:
+        with (output / ".writer.lock").open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _activity(output: Path, session: dict) -> tuple[str | None, str | None]:
+    """The candidate a run is working on now, and whether it is checking it, evaluating it or about to.
+
+    A stopped run leaves the same records behind, so the lock decides. A resumed run can
+    leave an older candidate unfinished, so only the one it touched last counts.
+    """
+    def evidence_of(candidate):
+        return (candidate.get("evidence") or {}).get(session.get("contract_hash")) or {}
+
+    def pending(candidate):
+        evidence, attempts = evidence_of(candidate), candidate.get("validity_attempts") or []
+        if (attempts and attempts[-1].get("status") == "running") or (
+                not evidence and candidate.get("status") == "proposed"):
+            return "checking"
+        if evidence.get("evaluation") == "running":
+            return "evaluating"
+        valid = (evidence.get("validity") or {}).get("verdict") == "valid"
+        return "waiting" if valid and evidence.get("evaluation") == "not_started" else None
+
+    def touched(candidate):
+        evidence = evidence_of(candidate)
+        starts = [start for cell in (evidence.get("cells") or {}).values() for start in cell.get("trial_starts") or []]
+        times = [candidate.get("created_at"), *(item.get(key) for item in [
+            *(candidate.get("validity_attempts") or []), *starts] for key in ("started_at", "finished_at"))]
+        return max((time for time in times if isinstance(time, (int, float))), default=0)
+
+    try:
+        latest = max(session["candidates"].items(), key=lambda item: touched(item[1]), default=None)
+        activity = latest and pending(latest[1])
+    except (AttributeError, KeyError, TypeError):
+        return None, None  # malformed records are reported where they are read
+    return (latest[0], activity) if activity and _is_running(output) else (None, None)
+
+
 def _evidence_records(
     output: Path,
     evidence: dict,
@@ -1269,6 +1316,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
             warnings.append(f"Session {session_id} has malformed candidates")
         active_contract = session.get("contract_hash")
         budget, replaced = _candidate_budget(state, session, warnings)
+        active_candidate, activity = _activity(output, session)
         approach_counts: dict[str, int] = {}
         for candidate in raw_candidates.values():
             if not isinstance(candidate, dict):
@@ -1351,6 +1399,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                     "status": candidate.get("status"),
                     "imported": candidate_id in imported,
                     "replaced": candidate_id in replaced,
+                    "activity": activity if candidate_id == active_candidate else None,
                     "proposal": proposal if isinstance(proposal, dict) else None,
                     "completed_valid_for_approach": approach_counts.get(approach, 0),
                     "created_at": _timestamp(candidate.get("created_at")),
