@@ -72,7 +72,7 @@ ari check examples/sum-harness --image <solver-image-id> --output runs/sum-harne
 # Record and evaluate the current workspace: one reviewer start and one solver trial.
 ari record examples/sum-harness --image <solver-image-id> --output runs/sum-harness
 
-# Or let researchers propose: up to two researcher starts, three reviews, three trials.
+# Or let researchers propose: normally two researcher starts, three reviews, three trials.
 ari run examples/sum-harness --image <solver-image-id> --output runs/sum-harness
 ```
 

@@ -75,7 +75,7 @@ def test_every_case_and_repeat_of_both_candidates_is_evaluated_and_a_resume_keep
     run = example("unlimited", cases=50, repeats=3)
     with run.research:
         summary = launch.run_researchers(run)
-        assert summary["stopped"] == "researcher starts used" and summary["selected"] == "candidate-0002"
+        assert summary["stopped"] == "candidate limit reached" and summary["selected"] == "candidate-0002"
         assert [row["evaluation"] for row in summary["candidates"]] == ["completed", "completed"]
         assert summary["budget"]["evaluations"] == {
             "limit": "unlimited", "used": 300, "reserved": 0, "remaining": "unlimited"}

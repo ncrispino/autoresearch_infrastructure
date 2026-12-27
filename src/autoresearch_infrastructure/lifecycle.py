@@ -4,6 +4,11 @@ A *cell* is one (task, condition, repeat). Each attempt to measure a cell is a
 *trial start*. Starts are reserved for the whole requested panel before any cell
 runs, charged when a cell actually begins, and never refunded.
 
+With a ``retry`` function, a start without a finished measurement is saved with
+that function's decision, and only a decision to retry leads to another start of
+the cell. Decisions are saved before anything acts on them, so a resumed run
+keeps to them.
+
 A controller subclasses ``EvaluationLifecycle`` and supplies ``_session``,
 ``_conditions``, ``_reserve_evaluation``, ``_start_evaluation``,
 ``_load_trial_start_result`` and ``_complete_evidence``.
@@ -11,20 +16,148 @@ A controller subclasses ``EvaluationLifecycle`` and supplies ``_session``,
 
 from __future__ import annotations
 
+import copy
 import os
 import re
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 
+from .api import RETRY_DECISIONS, EvaluationAttempt, _private_artifacts_path
 from .file_limits import FileLimitError
-from .ledger import capacity
+from .ledger import StartLimitError, capacity
 from .persistence import digest, write_json
 from .source_tree import snapshot
 
+PAUSED = "evaluation_paused"
+ATTEMPTS_USED = "evaluation_attempts_used"
+_MESSAGE_CHARACTERS = 2000
+
+
+def fully_measured(evidence: dict) -> bool:
+    """Whether every requested evaluation ended with a finished measurement, not a ``completed=False`` placeholder."""
+    return evidence.get("evaluation") == "completed" and evidence.get("task_completed") is not False
+
+
+def rejected_by_reviewer(evidence: dict) -> bool:
+    """Whether a reviewer judged the candidate and rejected it, by its saved verdict."""
+    validity = evidence.get("validity") or {}
+    return validity.get("verdict") == "invalid" and validity.get("decided_by") == "reviewer" and (
+        not validity.get("controller_error"))
+
+
+def reviewer_rejections(session: dict, *, baseline: bool) -> list[str]:
+    """The proposals a reviewer rejected before any evaluation started, in the order they were saved.
+
+    The baseline is not a proposal, and neither is a candidate that ``ari import``
+    took from another run.
+    """
+    return [
+        candidate_id for number, (candidate_id, record) in enumerate(session["candidates"].items())
+        for evidence in [record["evidence"].get(session["contract_hash"]) or {}]
+        if not (baseline and number == 0) and "reevaluated_from" not in (record.get("proposal") or {})
+        and rejected_by_reviewer(evidence)
+        and not any(cell.get("trial_starts") for cell in (evidence.get("cells") or {}).values())
+    ]
+
+
+def candidate_budget(session: dict, *, limit: int, replacements: int, baseline: bool) -> dict:
+    """Candidate slots and replacements, worked out from the saved verdicts alone.
+
+    Nothing is counted separately, so reopening a run or checking a candidate
+    again cannot grant the same replacement twice.
+    """
+    saved, rejected = session["new_proposals"], len(reviewer_rejections(session, baseline=baseline))
+    replaced = min(rejected, replacements)
+    return {
+        "limit": limit,
+        "used": saved - replaced,
+        "remaining": max(0, limit - (saved - replaced)),
+        "saved": saved,
+        "reviewer_rejections": rejected,
+        "replacements": {"limit": replacements, "used": replaced, "remaining": replacements - replaced},
+    }
+
+
+def evaluation_counts(evidence: dict) -> tuple[int, int]:
+    """How many of a candidate's scheduled evaluations finished, and how many were scheduled."""
+    cells = [cell for cell in (evidence.get("cells") or {}).values() if isinstance(cell, dict)]
+    repeats = max(evidence.get("requested_total_repeats") or 0, evidence.get("total_repeats") or 0)
+    tasks = {*(evidence.get("evaluation_panel") or {}).get("tasks", ()), *(cell.get("task_id") for cell in cells)}
+    scheduled = len(tasks) * len({cell.get("condition") for cell in cells}) * repeats
+    finished = sum(_is_finished(cell) for cell in cells if (cell.get("repeat") or 0) <= repeats)
+    return finished, scheduled
+
+
+def attempts_used(cell: dict) -> int:
+    """Attempts that count against the limit: those the task called retryable.
+
+    An interrupted attempt was not the evaluation's fault, and a person who
+    settles a pause may allow one more, so neither counts.
+    """
+    return sum(start.get("decision") == "retry" and start.get("decided_by") == "task"
+               and start.get("status") != "interrupted" for start in cell["trial_starts"])
+
+
+def _is_finished(cell: dict) -> bool:
+    return cell.get("status") == "completed" and (cell.get("result") or {}).get("completed") is True
+
+
+def unfinished_reasons(evidence: dict) -> dict[str, str]:
+    """Why each started evaluation of a candidate has no finished measurement, by the evaluation's key.
+
+    ``paused`` waits for a person. ``attempts_used`` was retried as often as the
+    settings allow. ``final`` may not be retried. ``no_budget`` may be, but no
+    evaluation is left. ``waiting`` will be retried when the run goes on.
+    ``interrupted`` and ``failed`` are undecided, as without a ``retry`` function,
+    and ``not_completed`` is a kept ``completed=False`` result.
+    """
+    open_cells = {key: cell for key, cell in (evidence.get("cells") or {}).items()
+                  if isinstance(cell, dict) and cell.get("trial_starts") and not _is_finished(cell)}
+    error = evidence.get("error")
+    most = max(map(attempts_used, open_cells.values()), default=0)
+
+    def reason(cell):
+        last = cell["trial_starts"][-1]
+        decision = last.get("decision")
+        if decision == "pause":
+            return "paused"
+        if decision == "final":
+            return "final"
+        if decision == "retry":
+            if isinstance(error, str) and error.endswith("_start_limit"):
+                return "no_budget"
+            return "attempts_used" if error == ATTEMPTS_USED and attempts_used(cell) == most else "waiting"
+        if cell.get("status") == "completed":
+            return "not_completed"
+        return "interrupted" if last.get("status") == "interrupted" else "failed"
+
+    return {key: reason(cell) for key, cell in open_cells.items()}
+
+
+def unfinished_text(evidence: dict) -> str:
+    """The reasons as one line for people, such as ``1 failed after 3 attempts``. Empty when there is none to add."""
+    cells, found = evidence.get("cells") or {}, Counter()
+    for key, reason in unfinished_reasons(evidence).items():
+        tries = len(cells[key]["trial_starts"])
+        found[{
+            "paused": "paused for your decision",
+            "attempts_used": f"failed after {tries} attempt{'s' if tries != 1 else ''}",
+            "final": "failed and not retried",
+            "no_budget": "failed with no evaluations left to retry",
+            "waiting": "waiting to be retried",
+            "interrupted": "interrupted",
+            "failed": "failed",
+            "not_completed": None,  # the count of finished evaluations already says it
+        }[reason]] += 1
+    return ", ".join(f"{count} {text}" for text, count in found.items() if text)
+
 
 class EvaluationLifecycle:
+    retry = None  # a task's function deciding what follows an unfinished measurement
+
     def _run_external(self, operation, *args):
         """Run a slow operation with the state lock released, so other sessions can proceed."""
         self._lock.release()
@@ -110,7 +243,10 @@ class EvaluationLifecycle:
                     cell["repeat"],
                     evidence["contract_hash"],
                 )
-                if result is not None:
+                if result is not None and self.retry is not None and not result["completed"]:
+                    trial_start.update(status="incomplete", finished_at=time.time(), result=result)
+                    cell["status"] = "missing"  # until the retry function decides
+                elif result is not None:
                     trial_start.update(status="completed", finished_at=time.time(), result=result)
                     cell.update(status="completed", result=result)
                 else:
@@ -235,6 +371,75 @@ class EvaluationLifecycle:
     def _cell_key(task_id: str, condition: str, repeat: int) -> str:
         return f"{task_id}/{condition}/{repeat}"
 
+    def _settle(self, session_id: str, candidate_id: str, evidence: dict, keys: list[str]) -> str | None:
+        """Decide what follows each requested cell's last unfinished attempt.
+
+        Asks the retry function about attempts it has not decided, and again about
+        paused ones, because the task may know more by now. Returns why the
+        candidate may not be evaluated further, or None.
+        """
+        self._recover_cells(evidence)  # what an interrupted call in this process left open
+        cells = [evidence["cells"][key] for key in keys
+                 if evidence["cells"].get(key, {}).get("trial_starts")
+                 and evidence["cells"][key]["status"] != "completed"]
+        for cell in cells:
+            start = cell["trial_starts"][-1]
+            if start.get("decision") in (None, "pause"):
+                decision, problem = self._run_external(self._ask_retry, session_id, candidate_id, cell, start)
+                self._decide(cell, start, decision, "task", evidence["contract_hash"])
+                start.pop("retry_error", None)
+                if problem is not None:
+                    start["retry_error"] = problem
+                self._save_state()
+        cells = [cell for cell in cells if cell["status"] != "completed"]
+        decisions = {cell["trial_starts"][-1]["decision"] for cell in cells}
+        if "pause" in decisions:
+            return PAUSED
+        if "final" in decisions:
+            return "infrastructure_error"
+        if any(cell["trial_starts"][-1].get("decided_by") == "task"
+               and cell["trial_starts"][-1]["status"] != "interrupted"
+               and attempts_used(cell) >= self.config.evaluation_attempts for cell in cells):
+            return ATTEMPTS_USED
+        return None
+
+    def _ask_retry(self, session_id: str, candidate_id: str, cell: dict, start: dict) -> tuple[str, str | None]:
+        """The task's decision on one attempt. A function that fails to decide pauses it."""
+        result_path = self.output / start["result_path"]
+        attempt = EvaluationAttempt(
+            candidate_id=candidate_id,
+            task=cell["task_id"],
+            condition=cell["condition"],
+            repeat=cell["repeat"],
+            number=start["number"],
+            outcome={"incomplete": "not_completed", "interrupted": "interrupted"}.get(start["status"], "error"),
+            error=start.get("error"),
+            message=start.get("message"),
+            metadata=copy.deepcopy(start.get("result", {}).get("metadata", {})),
+            candidate_hash=self._session(session_id)["candidates"][candidate_id]["source_hash"],
+            artifacts=result_path.parent / "artifacts",
+            private_artifacts=_private_artifacts_path(result_path),
+        )
+        try:
+            decision = self.retry(attempt)
+        except Exception as exc:
+            return "pause", f"The retry function raised {type(exc).__name__}: {exc}"[:_MESSAGE_CHARACTERS]
+        if decision not in RETRY_DECISIONS:
+            return "pause", f"The retry function must return one of {RETRY_DECISIONS}, not {decision!r}"[
+                :_MESSAGE_CHARACTERS]
+        return decision, None
+
+    def _decide(self, cell: dict, start: dict, decision: str, decided_by: str, contract_hash: str) -> None:
+        """Attach a decision. A final ``completed=False`` becomes the cell's result, as without a retry function."""
+        if decision == "final" and start["status"] == "incomplete":
+            result = self._load_trial_start_result(
+                self.output / start["result_path"], cell["task_id"], cell["condition"], cell["repeat"], contract_hash)
+            if result is None or result != start["result"]:
+                raise ValueError("Saved evaluation or artifacts changed")
+            start["status"] = "completed"
+            cell.update(status="completed", result=result)
+        start.update(decision=decision, decided_by=decided_by)
+
     def _evaluate(
         self,
         session_id: str,
@@ -257,16 +462,44 @@ class EvaluationLifecycle:
             "exploratory": set(requested_tasks) != set(record["scope"]),
             "metrics": None,
         }
-        missing = []
-        for task_id in requested_tasks:
-            for repeat in range(1, total_repeats + 1):
-                for condition in self._conditions(spec.role):
-                    key = self._cell_key(task_id, condition, repeat)
-                    if evidence["cells"].get(key, {}).get("status") != "completed":
-                        missing.append((key, task_id, condition, repeat))
-        if not missing:
-            self._complete_evidence(session_id, candidate_id, contract_hash, total_repeats, requested_tasks)
-            return
+        requested = [
+            (self._cell_key(task_id, condition, repeat), task_id, condition, repeat)
+            for task_id in requested_tasks
+            for repeat in range(1, total_repeats + 1)
+            for condition in self._conditions(spec.role)
+        ]
+        # Whether this call only adds attempts to evaluations that failed before.
+        retrying = self.retry is not None and any(
+            evidence["cells"].get(item[0], {}).get("trial_starts") for item in requested)
+        while True:
+            if self.retry is not None:
+                held = self._settle(session_id, candidate_id, evidence, [item[0] for item in requested])
+                if held is not None:
+                    evidence.update(evaluation="incomplete", error=held)
+                    self._save_state()
+                    return
+            missing = [item for item in requested
+                       if evidence["cells"].get(item[0], {}).get("status") != "completed"]
+            if not missing:
+                self._complete_evidence(session_id, candidate_id, contract_hash, total_repeats, requested_tasks)
+                return
+            try:
+                finished = self._evaluate_missing(session_id, candidate_id, spec, contract_hash, total_repeats, missing)
+            except StartLimitError:
+                if not retrying:
+                    raise
+                # The evaluator's own ledger has no start left for a retry. The failure stays as it is.
+                evidence.update(evaluation="incomplete", error="evaluator_start_limit")
+                self._save_state()
+                return
+            if not finished and (self.retry is None or evidence["error"] != "infrastructure_error"):
+                return
+            retrying = True
+
+    def _evaluate_missing(self, session_id: str, candidate_id: str, spec, contract_hash: str, total_repeats: int,
+                          missing: list[tuple]) -> bool:
+        """Start each missing cell once. Returns whether every one of them now has a result."""
+        evidence = self._session(session_id)["candidates"][candidate_id]["evidence"][contract_hash]
         reservation_id, reservation_error = self._reserve_evaluation(
             session_id, candidate_id, contract_hash, spec, [item[0] for item in missing]
         )
@@ -275,7 +508,7 @@ class EvaluationLifecycle:
                 evaluation="incomplete", error=reservation_error, requested_total_repeats=total_repeats
             )
             self._save_state()
-            return
+            return False
         evidence["evaluation"] = "running"
         evidence["requested_total_repeats"] = total_repeats
         self._save_state()
@@ -341,6 +574,11 @@ class EvaluationLifecycle:
                 result = self._load_trial_start_result(result_path, task_id, condition, repeat, contract_hash)
                 if result is None or returned != result:
                     raise ValueError("Evaluator did not durably persist the returned cell result")
+                if self.retry is not None and not result["completed"]:
+                    trial_start.update(status="incomplete", finished_at=time.time(), result=result)
+                    cell["status"] = "missing"  # until the retry function decides
+                    failed = True
+                    continue
                 trial_start.update(status="completed", finished_at=time.time(), result=result)
                 cell.update(status="completed", result=result)
             except Exception as exc:
@@ -350,6 +588,10 @@ class EvaluationLifecycle:
                 if isinstance(exc, FileLimitError):
                     # For the user. Researchers are shown ``error`` alone.
                     trial_start["detail"] = str(exc)
+                if self.retry is not None:
+                    trial_start["message"] = str(exc)[:_MESSAGE_CHARACTERS]
+                    if candidate_error is not None:  # the saved files changed, so there is nothing to retry
+                        trial_start.update(decision="final", decided_by="controller")
                 cell["status"] = "missing"
                 failed = True
         if failed:
@@ -357,8 +599,8 @@ class EvaluationLifecycle:
             if reservation_id is not None:
                 self._release_reservation(reservation_id)
             self._save_state()
-            return
-        self._complete_evidence(session_id, candidate_id, contract_hash, total_repeats, requested_tasks)
+            return False
+        return True
 
     def _consume_reservation(self, reservation_id: str, cell: str) -> None:
         with self._lock:

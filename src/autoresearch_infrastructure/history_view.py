@@ -43,6 +43,7 @@ def index(research, visible: list[str]) -> dict:
     return {
         "objective": research.objective.identity(),
         "selected_candidate": research.selected if research.selected in visible else None,
+        **({"candidate_budget": research.candidate_budget()} if research.config.reviewer_replacements else {}),
         "candidates": [_index_entry(research, candidate_id) for candidate_id in visible],
     }
 
@@ -61,6 +62,8 @@ def _index_entry(research, candidate_id: str) -> dict:
         "metrics": evidence.get("metrics") if completed else None,
         "feasible": evidence.get("feasible") if completed else None,
     }
+    if candidate_id in research.replaced_candidates:
+        entry["replaced"] = True  # rejected by the reviewer without using up a candidate
     if completed and evidence.get("constraint_failures"):
         entry["constraint_failures"] = evidence["constraint_failures"]
     if not completed and evidence.get("error"):
@@ -130,7 +133,7 @@ def _outcome(research, cell: dict, target: Path, folder: PurePosixPath) -> dict:
         return {"completed": False, "metrics": None, "error": "not run"}
     # The controller appends attempts and stops at the first that completes, so the last one is its choice.
     attempt = attempts[-1]
-    result = attempt.get("result", {}) if attempt["status"] == "completed" else {}
+    result = attempt.get("result", {}) if attempt["status"] in ("completed", "incomplete") else {}
     completed = result.get("completed") is True
     outcome = {"completed": completed, "metrics": result["metrics"] if completed else None}
     if not completed:
@@ -178,7 +181,7 @@ def omitted_files(research) -> list[dict]:
     for candidate_id in research.candidates:
         for cell in research.evidence(candidate_id).get("cells", {}).values():
             for attempt in cell.get("trial_starts", [])[-1:]:
-                result = attempt.get("result", {}) if attempt["status"] == "completed" else {}
+                result = attempt.get("result", {}) if attempt["status"] in ("completed", "incomplete") else {}
                 if attempt["status"] != "started":
                     found += [{"candidate_id": candidate_id, "case": cell["task_id"], "repeat": cell["repeat"], **item}
                               for item in _chosen_files(research, attempt, result)[3]]

@@ -112,7 +112,7 @@ def _parent(parent_id: str | None) -> str:
 def _log(index: dict) -> str:
     """A research log written from the controller's own records, oldest candidate first."""
     lines = ["# Research log", "",
-             "Written by the controller before this start from its records of the candidates shown here.", ""]
+             "Written before this start from the saved records of the candidates shown here.", ""]
     for entry in index["candidates"]:
         proposal = entry.get("proposal") or {}
         evaluation = entry.get("evaluation") or {}

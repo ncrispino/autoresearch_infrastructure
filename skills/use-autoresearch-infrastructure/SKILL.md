@@ -150,7 +150,7 @@ tables:
 
 | Table | Holds |
 | --- | --- |
-| `[limits]` | `candidates`, `evaluations`, `repeats` and `parallel` |
+| `[limits]` | `candidates`, `reviewer_replacements`, `evaluations`, `repeats`, `parallel` and `evaluation_attempts` |
 | `[researcher]` | The agent that proposes candidates |
 | `[reviewer]` | The agent that judges candidates. It defaults to the researcher's agent. |
 | `[files]` | How large saved and provided files may be. The defaults suit most tasks. |
@@ -165,8 +165,13 @@ credentials are passed.
   already uses. Otherwise propose a choice and say so.
 - Size the budget from the task. The baseline counts as a candidate, and each
   measured candidate needs one evaluation for every case and repeat. Agent
-  starts follow from the limits: one reviewer start for each candidate and one
-  researcher start for each candidate after the baseline.
+  starts follow from the limits: one reviewer start for each candidate and up to
+  three researcher starts for each candidate after the baseline. A draft the reviewer
+  rejects is fixed in the same session without using up a candidate, up to
+  `reviewer_replacements` times, by default as many as `candidates`. So tell the user that drafting
+  and review can cost up to about twice as much, and that 0 turns it off. A researcher that ends
+  without a candidate is retried with its earlier logs at hand; `max_attempts` under
+  `[researcher]` changes how often, and 1 turns it off, for example to compare researchers.
 - Leave review on. Write `reviewer = false` at the top of `run.toml` only when
   the user accepts that the task's validity function alone decides validity.
 - The stopping rule is the budget: `ari run` stops when any limit is reached.

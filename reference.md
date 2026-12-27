@@ -65,7 +65,7 @@ A task has four parts:
 | `objective` | The `Metric` to improve, or an `Objective`: what is measured and how candidates are ranked. This is not the written goal in `Instructions.objective`. See [Metrics, objectives and bounds](#metrics-objectives-and-bounds). |
 | `evaluator` | Measures one candidate on one case. See [Write an evaluator](#write-an-evaluator). |
 
-Six more are optional:
+Seven more are optional:
 
 | Optional part | Meaning |
 | --- | --- |
@@ -75,6 +75,7 @@ Six more are optional:
 | `environment` | An `ari.Environment`: a Harbor environment definition for the researcher's container, and whether files outside the candidate survive between starts. See [Researcher inputs](#researcher-inputs). |
 | `memory` | An `ari.Memory`: which earlier candidates a researcher sees, preloaded records, and earlier researcher conversations. See [Researcher inputs](#researcher-inputs). |
 | `presenter` | A function `(ResearcherInputs, Start) -> str` that writes the prompt of one start. The default, `ari.present`, is the standard layout. |
+| `retry` | A function that says whether a failed evaluation is final, may be retried, or must pause. See [Retry failed evaluations](#retry-failed-evaluations). |
 
 `task(run)` can read the run before it builds its evaluator. `run.settings` holds
 the parsed run settings, `run.output` is the run directory and `run.image` is the
@@ -91,7 +92,7 @@ above them, `reviewer = false` and `baseline = false`:
 | Table | Contents |
 | --- | --- |
 | `[limits]` | How much the run may do. The keys are listed below. |
-| `[researcher]` | The Harbor agent that proposes candidates, as a Harbor `AgentConfig` table with a `model_name`. Optional `max_attempts`, a positive integer, is how many finished sessions one proposal may take. See [failed sessions](#commands). Leave the table out to propose candidates yourself with `ari record`. |
+| `[researcher]` | The Harbor agent that proposes candidates, as a Harbor `AgentConfig` table with a `model_name`. `max_attempts`, a positive integer, is how many finished sessions one proposal may take: 3 by default, and 1 for no retries. See [failed sessions](#commands). Leave the table out to propose candidates yourself with `ari record`. |
 | `[reviewer]` | The Harbor agent that judges each candidate against the task's instructions. Leave it out to use the researcher's agent. |
 | `[review]` | How review goes, when review is on. The keys are listed below. |
 | `[probes]` | How many times a researcher may use each of the task's probes before each submission. See [Probes](#probes). |
@@ -102,10 +103,12 @@ above them, `reviewer = false` and `baseline = false`:
 
 | `[limits]` key | Default | Meaning |
 | --- | --- | --- |
-| `candidates` | 10 | Candidates the run may save, including the baseline. |
+| `candidates` | 10 | Candidates the run may use, including the baseline. |
+| `reviewer_replacements` | the value of `candidates`, or 0 without a reviewer | Drafts the reviewer rejected that may be replaced without using up a candidate. 0 turns this off. See [Replace rejected drafts](#replace-rejected-drafts). |
 | `evaluations` | `"unlimited"` | Evaluations the run may start. See [The evaluation limit](#the-evaluation-limit). |
 | `repeats` | 1 | Times each candidate is evaluated on each case. A candidate needs this many complete repeats before it can be selected. See [Repeats](#repeats). |
 | `parallel` | 1 | Evaluations that run at the same time. |
+| `evaluation_attempts` | 1 | Attempts one evaluation may take. Above 1 it needs the task's `retry` function. See [Retry failed evaluations](#retry-failed-evaluations). |
 
 | `[review]` key | Default | Meaning |
 | --- | --- | --- |
@@ -118,11 +121,11 @@ tables. Then the task's `validity` function alone decides validity. Settings tha
 `[researcher]`, no `[reviewer]` and no `reviewer = false` are refused, and so is
 running without a settings file.
 
-The limits also fix the agent starts: at most one reviewer start for each candidate, and
-up to `[researcher].max_attempts` researcher starts for each proposal after the
-baseline when configured (otherwise one per possible proposal across the run).
+The limits also fix the agent starts: at most one reviewer start for each candidate and
+replacement, and up to `[researcher].max_attempts` researcher starts, 3 by default, for each
+candidate after the baseline and each replacement used.
 Verdict retries have
-their own `reviewer_retry` starts, `verdict_retries` for each candidate, so they
+their own `reviewer_retry` starts, `verdict_retries` for each review, so they
 never use a start meant for a later candidate. See
 [Starts and the ledger](#starts-and-the-ledger).
 
@@ -175,8 +178,9 @@ cap the total, set `evaluations` to a number, or `ari.Limits(max_evaluations=12)
 in Python; a candidate that no longer fits is not started.
 
 Evaluations are counted and saved either way, failed ones included, and shown as
-`300 (unlimited)`. ARI does not retry a failed evaluation by itself. Each time
-you rerun the command to finish one, it is evaluated and counted again.
+`300 (unlimited)`. ARI does not retry a failed evaluation by itself, unless the task
+[decides retries](#retry-failed-evaluations). Each time you rerun the command to
+finish one, it is evaluated and counted again.
 
 Without a number, `run.settings.limits.max_evaluations` is the text
 `"unlimited"`, which `run.starts(...)` accepts as a limit. A task that computes with it, for example to
@@ -478,6 +482,7 @@ Two limits rule some of these out:
 | `ari check TASK --output DIR` | Opens the task and prints its budget and who reviews. Starts nothing. |
 | `ari record TASK --output DIR` | Saves the workspace as a candidate, then reviews and evaluates it. Use it for your own edits. |
 | `ari run TASK --output DIR` | Evaluates the baseline, unless the settings say [`baseline = false`](#start-from-a-template), then starts researchers until a budget runs out or the [best possible score or target](#metrics-objectives-and-bounds) is reached. This calls your models. |
+| `ari resolve TASK --output DIR --as retry\|final` | Settles evaluations that [paused](#retry-failed-evaluations). Starts nothing; run the earlier command again to go on. |
 | `ari extend TASK --from SRC --output DIR` | Continues the finished run `SRC` in a new directory with the larger limits of `--config`. Starts nothing; run `ari run` on `DIR` next. See [Extend a finished run](#extend-a-finished-run). |
 | `ari import TASK --from SRC --output DIR` | Starts a new run that reviews and evaluates the candidates of `SRC` again under this task. Starts nothing; `ari run` on `DIR` does the work. |
 | `ari prepare TASK --output DIR` | Builds or resolves the task's Harbor environments and, for a Harbor deliverable task, its grader image, and records them. It also checks that the seed is what the task's image ships. Starts no agent. `run` and `record` do this first themselves. |
@@ -518,15 +523,16 @@ is left.
 
 A finished researcher trial that fails, or a clean exit without a candidate,
 can start a fresh researcher up to `[researcher].max_attempts` times for the
-same proposal when that setting is configured. Each retry's prompt names the earlier read-only logs under
+same proposal, 3 by default. Each retry's prompt names the earlier read-only logs under
 `/previous-attempts/1/`, `/previous-attempts/2/`, and the latest safe draft
 under `/previous-draft/` when one was saved. Logs stay as files rather than
 being inserted into the prompt. A start whose Harbor ending cannot be
 confirmed stops the run for inspection. It uses a start but is not one of the attempts,
 and running the command again continues, also after you stopped a run yourself. When every
 attempt ended without a candidate the run stops; `ari extend` with a larger `max_attempts` continues it.
-Without the setting, the next researcher sees nothing of a failed session. With it, a retry sees the earlier
-attempts at the same proposal whatever the task's `Memory` says. A submitted candidate ends that
+A retry sees the earlier attempts at the same proposal whatever the task's `Memory` says.
+With `max_attempts = 1` nothing is retried: the next researcher sees nothing of a failed session, and the
+run goes on after any ending. Use it when you compare researchers and each should get one try. A submitted candidate ends that
 proposal's retry chain even if its researcher later exits with an error.
 
 The first command to open a run directory writes `plan.json`: the settings, the
@@ -537,7 +543,34 @@ a budget. ARI also rehashes the copied `context/` tree before reusing it, so
 tampering with a run's staged context blocks resume.
 
 The exit status is 0 on success, 1 when a recorded candidate was not measured or
-a run failed, and 2 when the task or settings could not be opened.
+a run failed or paused, and 2 when the task or settings could not be opened.
+
+### Replace rejected drafts
+
+A draft that the reviewer rejects was never evaluated, so by default it does not use up a
+candidate. `reviewer_replacements` under `[limits]` says how many times that may happen. It
+defaults to `candidates`: with `candidates = 10` a run saves at most 20 drafts and uses at
+most 10 candidates. Up to twice as many drafts may then be written and reviewed. Write 0
+to count every draft.
+
+- **The same session fixes the draft.** Its files stay as they are, the reply gives the reviewer's
+  reasons, and `next` says that the draft may be replaced. The researcher edits and submits
+  again. The next candidate then starts in the usual way: in a new session, or in the same
+  one when the task's `Memory` continues the conversation.
+- **The session waits for each review** while replacements are left, and that time counts
+  against the researcher's timeout. Allow for the reviewer's timeout when you set it.
+- **A session that ends without fixing its draft** leaves the replacement to the next session, which
+  starts from the selected candidate. Each replacement used allows `max_attempts` more researcher starts.
+- **Only a reviewer's final rejection counts,** and only before any evaluation started. The
+  baseline, a rejection by the task's `validity` function, a review that could not
+  finish, a rejected candidate that was measured, and a failed or incomplete
+  evaluation all use a candidate. So does every candidate that `ari import` records again.
+- **Every rejected draft is kept,** with its own ID, files, verdict and transcript.
+
+The number used is worked out from the saved verdicts, so running a command again never grants
+the same replacement twice. The summary's `budget.candidates`, `/history/index.json`, the reply to
+a submission and the viewer show candidates `saved` and `used`, `reviewer_rejections` and `replacements`.
+A run directory opened by an earlier version cannot be continued with this one, as after any package change, so no saved run changes its limits.
 
 ### Extend a finished run
 
@@ -555,7 +588,8 @@ ari run examples/curve-fitting --output runs/curve-more
 ```
 
 The limits in `more.toml` are cumulative totals, not additions, and may not be
-lower than the source's. Every start the source used, including failed starts
+lower than the source's. That includes `reviewer_replacements`, which also covers drafts the
+reviewer rejected in the source. Every start the source used, including failed starts
 and starts of unknown cost, stays counted. The next researcher starts from the
 imported selected candidate and sees the imported history under `/history`.
 
@@ -651,7 +685,7 @@ arguments are:
 | --- | --- |
 | `validity` | A validity function, an `LLMValidity` or a `FileValidity`. See [Validity](#validity). |
 | `evaluation_config` | JSON data that names fixed inputs that are not code, such as a dataset version. |
-| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations` and `max_repeats`, the most repeats one candidate may have (default 3). |
+| `limits` | An `ari.Limits`. Its fields are `max_candidates`, `max_evaluations`, `selection_repeats`, `parallel_evaluations`, `max_repeats`, the most repeats one candidate may have (default 3), and `reviewer_replacements`, 0 by default here. See [Replace rejected drafts](#replace-rejected-drafts). |
 | `tasks` | The case names. |
 | `conditions` | Optional names of a second dimension. Every case is evaluated under every condition. |
 | `metrics` | Every `Metric` the evaluator returns. Optional when the objective names them all. |
@@ -682,8 +716,9 @@ finish, and otherwise reports the duplicate.
 | `remaining_evaluations` | Evaluations left in the limit, or `"unlimited"`. |
 | `evidence["validity"]` | The verdict and its reasons. |
 | `evidence["evaluation"]` | `not_started`, `completed` or `incomplete`. |
-| `evidence["metrics"]` | The mean of each metric, by metric name. |
-| `evidence["score"]` | The objective's value. |
+| `evidence["task_completed"]` | `False` when an evaluation returned `completed=False`. `evidence["evaluation"]` is then still `completed`, because nothing is left to run. |
+| `evidence["metrics"]` | The mean of each metric, by metric name. `None` when an evaluation returned `completed=False`. |
+| `evidence["score"]` | The objective's value, or `None` as for the metrics. |
 | `evidence["feasible"]` | Whether every bound holds. `evidence["constraint_failures"]` lists the measurements that broke one. |
 | `evidence["total_repeats"]` | The number of complete repeats. |
 
@@ -706,7 +741,8 @@ research.record_candidate("candidate-0002", total_repeats=2)
 
 `total_repeats` is a target. ARI runs only the evaluations the candidate is
 missing, so this call adds one repeat to a candidate that has one. The same call
-retries evaluations that failed or were interrupted.
+retries evaluations that failed or were interrupted, unless the experiment has a
+[`retry` function](#retry-failed-evaluations), which then decides.
 
 ### Read results
 
@@ -716,10 +752,11 @@ retries evaluations that failed or were interrupted.
 | `research.proposals` | The number of saved candidates, including the baseline. |
 | `research.selected` | The selected candidate's ID, or `None`. |
 | `research.evidence(id)` | The evidence dictionary of one candidate. |
-| `research.measured(id)` | Whether a candidate is valid and fully measured. |
+| `research.measured(id)` | Whether a candidate is valid and every requested evaluation finished. |
 | `research.candidate_files(id)` | The read-only directory of a saved candidate. |
 | `research.evaluation_artifacts(id)` | A tuple of integrity-checked `EvaluationArtifact` records for completed attempts. Each record names its case, condition, repeat, attempt number, researcher-visible `artifacts`, and optional trusted `private_artifacts`. Private evidence is sealed with the result but never mounted in `/history`. Failed or interrupted attempts are omitted; changed evidence raises `ValueError`. |
 | `research.reset_workspace(id)` | Replaces the workspace with a saved candidate's files. |
+| `research.replaced_candidates` | The IDs of rejected candidates that used no candidate slot. |
 | `research.budget_summary()` | Limits, use and remainder for candidates, evaluations, reviews and ledgers. |
 
 ### Resume
@@ -818,6 +855,26 @@ affect selection unless they carry a bound.
 A wrong answer that was graded normally is a completed measurement with a low
 metric, and it competes. A missing or unfinished evaluation has no value. It is
 never treated as zero, and its candidate cannot be selected.
+
+When an evaluation returns `completed=False`, its metrics are placeholders, so ARI
+does not average them and the candidate has no score. `summary.json` and the
+results page show the candidate as `incomplete`, with how many evaluations finished:
+
+```json
+{"candidate_id": "candidate-0002", "evaluation": "incomplete", "metrics": null, "score": null,
+ "evaluations": {"finished": 8, "scheduled": 9, "unfinished": "1 failed after 3 attempts"}}
+```
+
+With [retries](#retry-failed-evaluations), `unfinished` and the page say why the rest have no
+measurement: paused, attempts used up, not retried, no evaluations left, waiting or
+interrupted. The page's Evaluations tab says it for each case and repeat, with the last error.
+An evaluation that finished on a retry counts as finished.
+
+- **The baseline:** `ari run` stops before the first researcher, because later candidates
+  would have nothing to be compared with. To search without a measured baseline, use
+  [`baseline = false`](#start-from-a-template).
+- **A later candidate:** the run goes on, and the next researcher starts from the selected candidate.
+- **`ari record`:** the summary's status is `not_measured` and the exit status is 1.
 
 `research.check_metrics(ari.Evaluation({...}))` scores sample values without
 running validity or the evaluator, and uses no budget. It reports the score,
@@ -995,13 +1052,14 @@ and repeat.
 | `context` attribute | Meaning |
 | --- | --- |
 | `task`, `condition`, `repeat` | The case name, the condition name and the repeat number, from 1. |
+| `attempt` | Which try at this evaluation this is, from 1. |
 | `artifacts` | An empty directory for files to keep with this evaluation. |
 | `candidate_hash`, `contract_hash` | Hashes of the candidate's files and of the experiment setup. |
 
 | `ari.Evaluation` field | Meaning |
 | --- | --- |
 | `metrics` | A dictionary with exactly the declared metrics as keys and finite numbers as values. |
-| `completed` | `False` when the measurement did not finish. A graded failure is still `True`, the default. |
+| `completed` | `False` when the measurement did not finish. Its metrics are then placeholders, and the candidate gets [no score](#metrics-objectives-and-bounds). A graded failure is still `True`, the default. |
 | `trajectory` | Optional path of an ATIF trajectory file inside `context.artifacts`. |
 | `metadata` | Optional JSON data to save with the result. |
 | `artifacts` | Optional paths inside `context.artifacts`: the files or directories researchers are shown, whatever their size. Without it they are shown every file there, except that a file over [`history_file_mb`](#file-limits), 10 MB by default, is only listed. The trajectory is always shown. |
@@ -1050,7 +1108,8 @@ at 1 when the result is deterministic.
 ARI does not summarize the spread or retry a failed evaluation by itself. What to
 report and which failures deserve another try depend on the task: a timeout may
 be a dropped connection or a slow algorithm. Write a retry inside your evaluator,
-where one call is one evaluation. To score on a spread, measure several times
+where one call is one evaluation, or let the task [decide what ARI retries](#retry-failed-evaluations).
+To score on a spread, measure several times
 inside one evaluation and return the spread as a metric.
 
 The evaluator runs in the controller process, as do the validity function and the objective
@@ -1062,6 +1121,77 @@ configuration, which becomes part of the setup), `ledger` (a `StartLedger` that
 `Research` holds while it is open) and `reserve_evaluations(count)`. ARI calls the
 last one with the number of missing evaluations before any starts, and the
 evaluator raises to refuse them all.
+
+### Retry failed evaluations
+
+By default ARI evaluates each case and repeat once and keeps the outcome. A task
+that can tell a dropped connection from a bad candidate may pass `retry`, a
+function that says what follows an attempt without a finished measurement. ARI
+keeps the attempts, their limit and their order:
+
+```python
+def retry(attempt):
+    if attempt.outcome == "interrupted" or attempt.error == "LaunchUnconfirmed":
+        return "pause"      # it may still be running, so do not start a second one
+    if attempt.error in ("ConnectionError", "RateLimitError"):
+        return "retry"
+    return "final"
+
+
+def task(run):
+    return ari.Task(..., evaluator=evaluate, retry=retry)
+```
+
+```toml
+[limits]
+evaluation_attempts = 3   # attempts one evaluation may take; 1, the default, retries nothing
+```
+
+| Decision | What ARI does |
+| --- | --- |
+| `"final"` | Never tries this evaluation again. A result with `completed=False` is kept as it is without `retry`. An evaluation that raised has no result, so its candidate stays unmeasured. |
+| `"retry"` | Evaluates that case and repeat again, up to `evaluation_attempts`. When they are used, the candidate stays unmeasured. |
+| `"pause"` | Starts nothing more for the candidate. `ari run` stops with the status `paused` and starts no researcher. |
+
+A finished measurement is always final, a zero included: ARI never asks about it.
+Without `retry` nothing changes, and `evaluation_attempts` above 1 is refused.
+
+`attempt` is an `ari.EvaluationAttempt`, read from saved state, so a resumed run
+gives the function the same facts:
+
+| Field | Meaning |
+| --- | --- |
+| `outcome` | `"error"` when the evaluator raised, `"not_completed"` when it returned `completed=False`, and `"interrupted"` when ARI was stopped before the result was saved. |
+| `error`, `message` | The exception's class name, without its module, and its text, up to 2,000 characters. |
+| `metadata` | The `metadata` returned with `completed=False`. |
+| `candidate_id`, `candidate_hash`, `task`, `condition`, `repeat`, `number` | Which evaluation this is, and which attempt at it, from 1. |
+| `artifacts`, `private_artifacts` | What the evaluator wrote. After an interruption they may be partial or missing. |
+
+- Each attempt has its own directory and record, and counts as one evaluation. A
+  retry that no longer fits `evaluations`, or the evaluator's own ledger, is not started.
+- Retries start after the other evaluations of that candidate have ended, with no delay.
+  An evaluator can read `context.attempt` to wait first, or to look for the
+  earlier attempt's work instead of repeating it.
+- ARI saves each decision before acting on it. The limit holds across reruns;
+  `ari extend` with a larger one goes on. Interrupted attempts do not use it up.
+- Rerunning `ari run` finishes every candidate whose evaluation was paused or
+  interrupted before it starts a researcher.
+- A function that raises, or returns anything else, pauses the evaluation.
+- The function is part of the setup, so changing it needs a fresh output. It runs in the controller,
+  and may look outside ARI, such as asking whether a job exists.
+
+A paused evaluation goes on in one of two ways. Each time you rerun the command,
+ARI asks the function again, which may know more by then. Or look at the printed
+directory yourself and decide:
+
+```sh
+ari resolve TASK --output DIR --as retry    # allow one more attempt, even past the limit
+ari resolve TASK --output DIR --as final    # do not try it again
+ari run TASK --output DIR
+```
+
+`--evaluation candidate-0002/default/default/1` settles one of several. In Python, use
+`research.paused_evaluations()` and `research.resolve_paused("retry")`.
 
 ## Starts and the ledger
 
@@ -1097,9 +1227,9 @@ follow from the run settings:
 
 | Kind | Used by | Limit |
 | --- | --- | --- |
-| `researcher` | Each researcher start. | `candidates` minus one (or `candidates` with `baseline = false`), multiplied by `[researcher].max_attempts` when set. |
-| `reviewer` | Each review. | `candidates`, also with `trust_seed`, where the baseline uses none. |
-| `reviewer_retry` | Each extra start that fixes an unreadable verdict. | `candidates` times `verdict_retries`. |
+| `researcher` | Each researcher start. | `candidates` minus one (or `candidates` with `baseline = false`), plus `reviewer_replacements`, multiplied by `[researcher].max_attempts`, 3 by default. The starts for a replacement can be used only once it is granted. |
+| `reviewer` | Each review. | `candidates` plus `reviewer_replacements`, also with `trust_seed`, where the baseline uses none. |
+| `reviewer_retry` | Each extra start that fixes an unreadable verdict. | The `reviewer` limit times `verdict_retries`. |
 | `solver_trial` | Each Harbor trial that a Harbor evaluator runs. | Named by the task. |
 | `solver_session` | Each solver session inside a `HarborHarnessEvaluator` trial. | Named by the task. |
 
@@ -1622,7 +1752,8 @@ verified integrations.
 `ari.CodingAgent(agent=..., image=...)` runs one Harbor agent as a researcher.
 `search.propose` uses one `researcher` start, resets the workspace to the parent
 candidate, runs the agent and accepts one submission, or several with
-`submissions=`.
+`submissions=`. With `reviewer_replacements` left, the session may also replace drafts
+the reviewer rejects.
 
 ```python
 from autoresearch_infrastructure.search import propose, researcher_prompt
@@ -1722,7 +1853,7 @@ ari.Task(..., memory=ari.Memory(history=3, conversations=2))
 | --- | --- | --- |
 | `history` | `"all"` (default), `"none"`, or `n` | Which earlier candidates appear under `/history`: all, none, or the `n` most recently recorded. |
 | `preload` | A directory | Earlier experiment records, such as another run's `history/`, shown under `/history/preloaded/`. They are copied into the run and sealed in the plan. They never become candidates, results or spent budget. |
-| `conversations` | `0` (default), `k`, or `"all"` | How much conversation carries over. What `k` counts depends on `conversation_mode`. |
+| `conversations` | `0` (default), `k`, or `"all"` | How much conversation carries over. A retry of a [failed session](#commands) can read that session either way. What `k` counts depends on `conversation_mode`. |
 | `conversation_mode` | `"files"` (default) or `"continue"` | `"files"`: every start is a fresh conversation that can read the conversations of the last `k` starts that saved one, as ATIF JSON under `/history/conversations/`. Starts are counted in time order, including failed starts and starts whose candidate was not selected. `"continue"`: one researcher session makes up to `k` proposals in a row, keeping its own conversation. See below. |
 | `log` | `False` (default) or `True` | Adds `/history/log.md`, a research log ARI writes from its own records before each start: every visible candidate's parent, hypothesis, mechanism, verdict and score. |
 | `summarize` | A function `(index) -> str` | Shown as `/history/summary.md`. It receives the visible `/history/index.json` content. It is trusted code: its identity goes into the plan and its output's hash into each start's record. |

@@ -174,12 +174,16 @@ run's limits, `ari extend` continues it in a new directory without re-running
 anything; see [Extend a finished run](reference.md#extend-a-finished-run).
 
 The limits count candidates and evaluations. Agent starts follow from them: one
-review for each candidate and one researcher for each candidate after the
-baseline. A failed start still counts. None of this caps tokens or cost, so
+review for each candidate and up to three researcher sessions for each candidate
+after the baseline. A draft the reviewer rejects uses no candidate: the same session fixes
+it, up to `reviewer_replacements` times in a run, by default as many as `candidates`. Each
+replacement adds a review; see [Replace rejected drafts](reference.md#replace-rejected-drafts).
+A failed start still counts. None of this caps tokens or cost, so
 also set the turn and token limits your agents support.
 
-Set `max_attempts` under `[researcher]`, for example to 3, to allow that many finished
-researcher sessions for one proposal. Without it, a failed session leaves nothing
+A researcher session that ends without a candidate is retried: `max_attempts` under
+`[researcher]`, 3 by default, is how many finished sessions one proposal may take.
+With `max_attempts = 1` nothing is retried: a failed session leaves nothing
 for the next one to read, and the run goes on while starts are left. A failed Harbor
 trial or a clean agent exit without a submission uses one attempt. The next
 session starts with fresh context and a copy of the selected parent. Its prompt
@@ -194,6 +198,11 @@ An isolated validity reviewer gets up to two extra starts for a malformed
 verdict or a confirmed terminal job failure. Those starts share the same
 `reviewer_retry` allocation. If all attempts fail, the candidate is marked
 not judged and is not evaluated. Ambiguous starts are not retried automatically.
+
+A failed evaluation is not retried unless the task says so: its `retry` function calls
+each failure final, retryable or uncertain, and `evaluation_attempts` under `[limits]` caps the
+attempts. A finished score is always final, and an uncertain one pauses the run. See
+[Retry failed evaluations](reference.md#retry-failed-evaluations).
 
 To grade your own edits with no agent and no model, use settings without a
 researcher: `ari record examples/curve-fitting --config examples/curve-fitting/local.toml --output runs/mine`.
@@ -331,7 +340,8 @@ summary.json   the outcome of the last run
 metric by candidate and shows how many proposals were valid. Select a candidate to
 see its proposal and verdict, its diff from its parent, its measurements, and
 transcripts of the agents' sessions. To keep or send one self-contained page, run `ari view <dir> --html <file>`.
-The page labels an unfinished evaluation as incomplete. It reserves “Limit
+A candidate with an unfinished evaluation has no score: the page and `summary.json` call it
+incomplete and say how many of its evaluations finished. The page reserves “Limit
 failed” for a completed measurement that violated a declared metric bound.
 
 Integrations can register any validated Harbor `Trajectory` with

@@ -22,7 +22,7 @@ def test_prompt_uses_selected_parent_budget_and_only_configured_tie_breaker():
     assert "starting version is `candidate-0004`" in prompt
     assert "/history/candidates/candidate-0004/" in prompt
     assert "at most 3 solver sessions" in prompt
-    assert "runs 2 repeat(s)" in prompt
+    assert "2 per case" in prompt
     assert '"parent_id":' not in prompt and '"total_repeats":' not in prompt
     assert "python /opt/autoresearch/mcp_proxy.py --call /tmp/proposal.json" in prompt
     assert "`trajectory` names the native trajectory when one exists" in prompt

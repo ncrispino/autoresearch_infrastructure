@@ -24,6 +24,7 @@ from .file_limits import NO_LIMITS, size
 from .inputs import ResearcherInputs, present
 from .instructions import task_facts
 from .ledger import StartLedger, capacity
+from .lifecycle import evaluation_counts, fully_measured, unfinished_text
 from .persistence import digest, remove_tree, sha256_file, write_json
 from .probes import Probes, limited
 from .research import BASELINE, SEED, DuplicateCandidateError, Research
@@ -88,6 +89,9 @@ class OpenRun:
         warnings = file_warnings(self)
         if warnings:
             summary["warnings"] = warnings
+        paused = research.paused_evaluations()
+        if paused:
+            summary["paused_evaluations"] = paused
         if self.settings.debug.workspace:
             summary["workspace_debugging"] = workspace_debug.summary(research)
         if self.replay is not None:
@@ -170,6 +174,10 @@ def _limit_error(evidence: dict) -> str | None:
 def _row(research: Research, candidate_id: str) -> dict:
     record, evidence = research.candidates[candidate_id], research.evidence(candidate_id)
     detail = _limit_error(evidence)
+    evaluation, measured = evidence.get("evaluation", "not_started"), fully_measured(evidence)
+    finished, scheduled = evaluation_counts(evidence)
+    counts = {"finished": finished, "scheduled": scheduled}
+    why = unfinished_text(evidence)
     return {
         "candidate_id": candidate_id,
         "parent_id": record["parent_id"],
@@ -177,11 +185,15 @@ def _row(research: Research, candidate_id: str) -> dict:
         "reasons": list(evidence.get("validity", {}).get("reasons", record.get("reasons", []))),
         # "check", "reviewer", or "trusted_seed" for starting files that no reviewer judged.
         "decided_by": evidence.get("validity", {}).get("decided_by"),
+        # Rejected by the reviewer and replaced, so it used up no candidate.
+        **({"replaced": True} if candidate_id in research.replaced_candidates else {}),
         # Set when validity could not be decided, such as an unreadable verdict: the candidate was not judged.
         "review_error": evidence.get("validity", {}).get("controller_error"),
-        "evaluation": evidence.get("evaluation", "not_started"),
-        "metrics": evidence.get("metrics"),
-        "score": evidence.get("score"),
+        "evaluation": "incomplete" if evaluation == "completed" and not measured else evaluation,
+        # An average over unfinished evaluations is not a measurement, so it is never shown as one.
+        "metrics": evidence.get("metrics") if measured else None,
+        "score": evidence.get("score") if measured else None,
+        **({"evaluations": {**counts, **({"unfinished": why} if why else {})}} if finished < scheduled else {}),
         "error": evidence.get("error"),
         **({"detail": detail} if detail else {}),
     }
@@ -379,6 +391,7 @@ class _Opening:
             extends=source / "research" if source else None,
             baseline=settings.baseline,
             files=settings.files,
+            retry=task.retry,
         )
         return OpenRun(task, settings, research, output, self.image, ledger, inputs,
                        prepared["environment"], prepared["review-environment"], replay, self.replayed,
@@ -515,8 +528,9 @@ def _pending(research: Research, candidate_id: str) -> bool:
     """Whether a re-evaluated candidate still needs work: it is unmeasured and was not judged invalid."""
     if candidate_id not in research.candidates:
         return True
-    if research.measured(candidate_id):
-        return False
+    if research.candidates[candidate_id]["status"] == "valid":
+        # A final completed=False result leaves nothing to do, although the candidate is not measured.
+        return research.evidence(candidate_id).get("evaluation") != "completed"
     return research.candidates[candidate_id]["status"] != "invalid" or research.review_failed(candidate_id)
 
 
@@ -630,12 +644,32 @@ def record_workspace(run: OpenRun) -> dict:
             raise
         result = run.research.record_candidate(duplicate.candidate_id, total_repeats=repeats)
     measured = run.research.measured(result["candidate_id"])
-    return run.save(run.summary("recorded" if measured else "not_measured", recorded=result["candidate_id"]))
+    paused = any(item["evaluation"].startswith(result["candidate_id"] + "/")
+                 for item in run.research.paused_evaluations())
+    return run.save(run.summary("recorded" if measured else "paused" if paused else "not_measured",
+                                recorded=result["candidate_id"]))
 
 
-def _check_attempts(research: Research, parent: str, allowed: int | None) -> None:
-    used = 0 if allowed is None else len(researcher_retry_history(research, parent))
-    if allowed is not None and used >= allowed:
+def resolve_run(run: OpenRun, decision: str, evaluations: list[str] | None = None) -> dict:
+    """Settle paused evaluations by hand: ``"retry"`` or ``"final"``. Starts nothing; ``run`` or ``record`` goes on."""
+    resolved = run.research.resolve_paused(decision, evaluations)
+    return run.save(run.summary("resolved", resolved=resolved))
+
+
+def _finish_evaluations(run: OpenRun) -> None:
+    """Go on with evaluations an earlier command left paused or interrupted. Only for tasks that decide retries."""
+    if run.task.retry is None:
+        return
+    for candidate_id in run.research.unfinished():
+        if run.settings.baseline and candidate_id == BASELINE:
+            continue  # the caller just did
+        run.research.record_candidate(candidate_id, total_repeats=run.settings.repeats)
+
+
+def _check_attempts(research: Research, parent: str, allowed: int) -> None:
+    """Stop when one proposal used every attempt. A single attempt means no retries, so the run then goes on."""
+    used = len(researcher_retry_history(research, parent)) if allowed > 1 else 0
+    if used and used >= allowed:
         raise RuntimeError(f"No candidate was submitted in {used} of {allowed} allowed researcher attempts. "
                            "To continue, use ari extend with a larger [researcher] max_attempts")
 
@@ -644,9 +678,13 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
     """Measure the baseline, then let researchers propose until a budget runs out.
 
     Each researcher starts from the selected candidate and may submit one new
-    candidate, or several in one session when the task's memory says so. Rerunning the command continues with whatever budget is left.
+    candidate, or several in one session when the task's memory says so. A session
+    whose draft the reviewer rejects fixes it and submits again, while
+    ``reviewer_replacements`` are left. Rerunning the command continues with whatever budget is left.
 
-    The baseline must be valid and fully measured. With ``rejected_baseline =
+    The baseline must be valid and fully measured: an evaluation returned with
+    ``completed=False`` stops the run, while a later candidate with one is only
+    left without a score. With ``rejected_baseline =
     "continue"`` under ``[review]``, a baseline the reviewer rejected is
     measured anyway, is never selected, and researchers start from it with
     the reviewer's reasons in ``/history``. A baseline that the task's
@@ -679,7 +717,9 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
             else:
                 research.record_candidate(total_repeats=repeats, proposal={"hypothesis": "Unchanged starting files"},
                                           measure_rejected=rejected)
-            _check_baseline(research, rejected)
+            if not research.paused_evaluations():
+                _check_baseline(research, rejected)
+        _finish_evaluations(run)
         # An earlier command may have used them all, which also used up the starts.
         _check_attempts(research, research.next_parent, settings.researcher_attempts)
         while (stopped := _exhausted(run, panel)) is None:
@@ -692,11 +732,16 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                     preloaded=run.preloaded, view=research.root / "agent/view",
                 )
 
-            def advance():
-                """After a submission in a continuing session: the next parent, or why there is none."""
+            def advance(keep=False):
+                """After a submission in a continuing session: the next parent, or why there is none.
+
+                ``keep`` leaves the files alone, for a researcher that replaces its rejected draft.
+                """
                 blocked = _exhausted(run, panel, starting=False)
                 if blocked is not None:
                     raise StopIteration(blocked)
+                if keep:
+                    return parent
                 following = research.next_parent
                 reset_candidate(research, following)
                 return following
@@ -704,7 +749,8 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
             start, history, manifest = view(parent)
             start = replace(start, context=any(run.context.iterdir()),
                             candidate_at=run.task.environment.candidate_at, baseline=settings.baseline,
-                            probes=tuple(run.probes.describe()) if run.probes else ())
+                            probes=tuple(run.probes.describe()) if run.probes else (),
+                            replacements=research.candidate_budget()["replacements"]["remaining"])
             try:
                 prompt = present_start(inputs, start)
                 if not isinstance(prompt, str) or not prompt.strip():
@@ -715,12 +761,12 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                     refresh=lambda: view(parent),  # rebuilds the view in place
                     retain=inputs.environment.workspace == "keep",
                     probes=run.probes, debug=settings.debug, submissions=start.submissions, advance=advance,
-                    candidate=candidate_path(start), carry_attempts=settings.researcher_attempts is not None,
+                    candidate=candidate_path(start), carry_attempts=settings.researcher_attempts > 1,
                     record={**manifest, "presenter": _identity(run.task.presenter) or "default",
                             "environment": run.environment.prepared() if run.environment else None},
                 )
                 proposals.append({"parent_id": parent, **result})
-                if settings.researcher_attempts is not None and not result["submitted"] and not result["retryable"]:
+                if settings.researcher_attempts > 1 and not result["submitted"] and not result["retryable"]:
                     raise RuntimeError(
                         f"A researcher ended without a confirmed result ({result['error']}), so it was not retried. "
                         f"Look at {result['evidence']}, then run the command again to start another researcher")
@@ -729,7 +775,8 @@ def run_researchers(run: OpenRun, agent=None) -> dict:
                 memory_views.discard(history)
     except Exception as error:
         failure = f"{type(error).__name__}: {error}"
-    summary = run.summary("failed" if failure else "completed", proposals=proposals)
+    status = "failed" if failure else "paused" if research.paused_evaluations() else "completed"
+    summary = run.summary(status, proposals=proposals)
     if failure:
         summary["error"] = failure
     else:
@@ -761,8 +808,8 @@ def _check_baseline(research: Research, measure_rejected: bool) -> None:
     """Raise unless researchers may start from the baseline."""
     if research.measured(BASELINE):
         return
-    measured = research.evidence(BASELINE).get("evaluation") == "completed"
-    if measure_rejected and measured and research.rejected_by_reviewer(BASELINE):
+    evidence = research.evidence(BASELINE)
+    if measure_rejected and fully_measured(evidence) and research.rejected_by_reviewer(BASELINE):
         return
     if research.review_failed(BASELINE):
         raise RuntimeError("The baseline's review could not finish, so no researcher was started. "
@@ -770,7 +817,15 @@ def _check_baseline(research: Research, measure_rejected: bool) -> None:
     if research.rejected_by_reviewer(BASELINE) and not measure_rejected:
         raise RuntimeError("The reviewer rejected the baseline, so no researcher was started. To measure it "
                            'anyway and let researchers fix it, write rejected_baseline = "continue" under [review]')
-    detail = _limit_error(research.evidence(BASELINE))
+    if evidence.get("evaluation") == "completed" and evidence.get("task_completed") is False:
+        finished, scheduled = evaluation_counts(evidence)
+        retry = "" if research.retry else "To have ARI retry such results, give the task a retry function. "
+        raise RuntimeError(
+            f"Only {finished} of the baseline's {scheduled} evaluations finished, so it has no score to compare with "
+            "and no researcher was started. ARI keeps a result returned with completed=False, so fix the cause and use "
+            f"a new output directory. {retry}To search without a measured baseline, write baseline = false in the "
+            "settings")
+    detail = _limit_error(evidence)
     raise RuntimeError("The baseline is not valid and fully measured, so no researcher was started"
                        + (f". {detail}. An opened run keeps its settings, so continue it with ari extend" if detail else ""))
 
@@ -793,13 +848,17 @@ def _target_met(run: OpenRun) -> str | None:
 def _exhausted(run: OpenRun, panel: int, starting: bool = True) -> str | None:
     """Say why no other proposal should be made, or None when one more fits.
 
-    That is a selected candidate at the objective's ``score_ceiling``, any
+    That is a paused evaluation, a selected candidate at the objective's ``score_ceiling``, any
     candidate that meets its ``target``, or a used budget.
 
     ``starting=False`` asks about another proposal within a session that is
     already running, which needs no further researcher start.
     """
     research, ledger = run.research, run.ledger
+    paused = research.paused_evaluations()
+    if paused:
+        return (f"{len(paused)} evaluation{'s' if len(paused) > 1 else ''} paused, because another attempt could "
+                "repeat work that is still running or already done")
     ceiling, selected = research.objective.score_ceiling, research.selected
     if ceiling is not None and selected is not None and _complete(run, selected):
         score = research.evidence(selected).get("score")
@@ -812,9 +871,11 @@ def _exhausted(run: OpenRun, panel: int, starting: bool = True) -> str | None:
             f"{m.name} {values[m.name]:g}" for m, _ in research.objective.target)
         # The target does not change the ranking, so another candidate may still be selected.
         return reason if met == selected else f"{reason}; {selected} ranks higher and stays selected"
-    if starting and ledger.remaining("researcher") < 1:
+    budget = research.candidate_budget()
+    if starting and (ledger.remaining("researcher") < 1 or ledger.snapshot()["counts"]["researcher"]
+                     >= run.settings.researcher_starts(budget["replacements"]["used"])):
         return "researcher starts used"
-    if research.proposals >= run.settings.limits.max_candidates:
+    if budget["remaining"] < 1:
         return "candidate limit reached"
     if research.available_trial_start_capacity < panel:
         return "too few evaluations left for another candidate"

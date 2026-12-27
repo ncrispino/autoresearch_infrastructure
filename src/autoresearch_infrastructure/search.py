@@ -55,7 +55,7 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
             rows += ("\n| `/history/preloaded/` | Read-only records from earlier experiments, for reference. "
                      "They are not candidates or results of this run. |")
         if start.log:
-            rows += ("\n| `/history/log.md` | A research log the controller writes from its records "
+            rows += ("\n| `/history/log.md` | A research log written from the saved records "
                      "before each start: every candidate shown, its idea, verdict and score. |")
         if start.summary:
             rows += "\n| `/history/summary.md` | A summary of the candidates shown, written for this run. |"
@@ -77,10 +77,18 @@ def researcher_prompt(goal: str, *, parent_id: str, repeats: int, start=None) ->
         starting_version=starting, repeats=repeats, memory_rows=rows, parent_evidence=evidence,
         context_row="| `/context/` | Read-only task material. |\n" if context else "",
         readonly="`/context` and `/history` are" if context else "`/history` is",
-        after_recording=_ONE_SUBMISSION if submissions == 1 else _SEVERAL_SUBMISSIONS.format(
-            candidate=candidate, limit="as many candidates as the run's budget allows" if submissions is None
-            else f"up to {submissions} candidates"),
+        after_recording=_after_recording(submissions, candidate, start is not None and start.replacements > 0),
     )
+
+
+def _after_recording(submissions: int | None, candidate: str, replacements: bool) -> str:
+    """What the prompt says about a reply to a submission."""
+    if submissions == 1:
+        return _ONE_SUBMISSION if not replacements else _ONE_OR_A_REPLACEMENT.format(candidate=candidate)
+    return _SEVERAL_SUBMISSIONS.format(
+        candidate=candidate, replacing=_REPLACING.format(candidate=candidate) if replacements else "",
+        limit="as many candidates as the run's budget allows" if submissions is None
+        else f"up to {submissions} candidates")
 
 
 def _probes(probes, candidate: str) -> str:
@@ -138,8 +146,26 @@ _ONE_SUBMISSION = """\
 - A reply containing `candidate_id` means your candidate was recorded. Stop
   there, even if it is invalid, its evaluation failed, or its score is poor.
   This attempt allows one submission.
-- The reply may say `evaluating`: your candidate is saved and the controller
-  finishes the evaluation without you. Stop there too, and do not wait for it."""
+- The reply may say `evaluating`: your candidate is saved and its
+  evaluation finishes without you. Stop there too, and do not wait for it."""
+_ONE_OR_A_REPLACEMENT = """\
+- A reply containing `candidate_id` means your candidate was recorded. Read
+  `next` in the reply. When it is null, stop, even if your candidate is invalid,
+  its evaluation failed, or its score is poor.
+- When `next` holds a `replaces`, the reviewer rejected your draft before it was
+  evaluated and you may replace it. `{candidate}/` still holds
+  your draft. Read the reasons under `validity`, fix the draft and submit it
+  again in the same way. Fix every reason at once, because replacements are limited.
+- The reply may say `evaluating`: your candidate is saved and its
+  evaluation finishes without you. Stop there too, and do not wait for it.
+- In a terminal harness, wait for each reply with the longest wait it allows, and
+  put `timeout 60` before other commands that might hang."""
+_REPLACING = """\
+- When `next` holds a `replaces`, the reviewer rejected your draft before it was
+  evaluated and you may replace it. `{candidate}/` still holds
+  that draft, not a fresh copy. Read the reasons under `validity`, fix the draft
+  and submit it again.
+"""
 _SEVERAL_SUBMISSIONS = """\
 - A reply containing `candidate_id` means your candidate was recorded, even if
   it is invalid, its evaluation failed, or its score is poor. In this session
@@ -148,7 +174,7 @@ _SEVERAL_SUBMISSIONS = """\
   now holds a fresh copy of that candidate, which is the best one so far and
   may not be the one you just submitted. `/history` has been updated. Read the
   new evidence, edit the files and submit again in the same way.
-- In a terminal harness, wait for each reply with the longest wait it allows, and
+{replacing}- In a terminal harness, wait for each reply with the longest wait it allows, and
   put `timeout 60` before other commands that might hang.
 - When `next` is null, stop: this session can record no more candidates."""
 
@@ -166,9 +192,15 @@ class SubmissionRecorder:
     of them up to its limit before each submission. ``refresh()`` runs after every recording, so ``/history``
     includes the new candidate before the researcher reads the reply.
 
+    While the experiment has ``reviewer_replacements`` left, a draft that its reviewer
+    rejects does not count against ``limit``. The session goes on with the draft's
+    files as they are, so the researcher can fix them, once ``advance(keep=True)``
+    agrees that another candidate fits.
+
     ``waits`` says whether the session needs its results: it may submit again, or
-    it has probes. ``on_saved`` tells a client that its candidate is safely saved
-    while the review and evaluation go on; see ``tool_server.call_options``.
+    it has probes, or it may have to replace a rejected draft. ``on_saved`` tells a client that
+    its candidate is safely saved while the review and evaluation go on, or only the
+    evaluation when a rejection could be replaced; see ``tool_server.call_options``.
     """
 
     def __init__(self, research, parent_id, repeats, *, limit: int | None = 1, advance=None,
@@ -178,17 +210,22 @@ class SubmissionRecorder:
         self.research, self.parent_id, self.repeats = research, parent_id, repeats
         self.limit, self.advance, self.candidate = limit, advance, candidate
         self.refresh = refresh
-        self.attempts, self.closed, self.submissions = 0, None, []
+        self.attempts, self.replaced, self.closed, self.submissions = 0, 0, None, []
+        self.replaces = self._may_replace()
+
+    def _may_replace(self) -> bool:
+        budget = getattr(self.research, "candidate_budget", None)
+        return budget is not None and budget()["replacements"]["remaining"] > 0
 
     def _require_open(self):
-        if self.limit == 1 and self.attempts:
+        if self.limit == 1 and self.attempts > self.replaced:
             raise ValueError("This invocation already submitted its one candidate; stop")
         if self.closed:
             raise ValueError(f"This session can record no more candidates ({self.closed}); stop")
 
     @property
     def waits(self) -> bool:
-        return self.limit != 1 or self.probes is not None
+        return self.limit != 1 or self.probes is not None or self.replaces
 
     @property
     def probe_tools(self) -> list[dict]:
@@ -222,9 +259,9 @@ class SubmissionRecorder:
         if not isinstance(arguments, dict) or arguments.get("candidate") != "workspace":
             raise ValueError("Submit a new workspace candidate; inspect saved history with native tools")
         if arguments.get("parent_id") not in (None, self.parent_id):
-            raise ValueError("Use the controller-selected parent")
+            raise ValueError("Every candidate starts from your starting version; leave out parent_id")
         if arguments.get("total_repeats", self.repeats) != self.repeats:
-            raise ValueError("Use the repeat count the controller set")
+            raise ValueError("The repeat count is already set; leave out total_repeats")
         proposal = arguments.get("proposal")
         if not isinstance(proposal, dict) or any(
             not isinstance(proposal.get(key), str) or not proposal[key].strip()
@@ -232,10 +269,12 @@ class SubmissionRecorder:
         ):
             raise ValueError("Record a nonempty hypothesis and mechanism")
         self.attempts += 1
+        # A rejected draft may have to be replaced, so its client must not leave before the review.
+        news = "on_accepted" if self._may_replace() else "on_saved"
         try:
             result = self.research.dispatch_record_candidate(
                 session_id, {**arguments, "parent_id": self.parent_id, "total_repeats": self.repeats},
-                **({"on_saved": on_saved} if on_saved is not None else {}),
+                **({news: on_saved} if on_saved is not None else {}),
             )
         except DuplicateCandidateError:
             self.attempts -= 1  # nothing was saved, so the researcher may edit and submit again
@@ -247,9 +286,11 @@ class SubmissionRecorder:
             self.probes.submitted(self.session, entry["candidate_id"])
         if self.refresh is not None:
             self.refresh()
+        if result.get("replaced"):
+            return self._replace(result, entry)
         if self.limit == 1:
-            return result
-        if self.limit is not None and self.attempts >= self.limit:
+            return {**result, "next": None} if self.replaces else result
+        if self.limit is not None and self.attempts - self.replaced >= self.limit:
             self.closed = "this session's candidates are used"
         else:
             try:
@@ -266,8 +307,24 @@ class SubmissionRecorder:
                              f"{best}. Edit it and submit again; the reply to "
                              "that submission says whether another fits the budget."}
         if self.limit is not None:
-            following["remaining_in_this_session"] = self.limit - self.attempts
+            following["remaining_in_this_session"] = self.limit - (self.attempts - self.replaced)
         return {**result, "next": following}
+
+    def _replace(self, result: dict, entry: dict) -> dict:
+        """The reply to a rejected draft that used no candidate: this session goes on with the same files."""
+        self.replaced += 1
+        try:
+            if self.advance is not None:
+                self.advance(keep=True)
+        except StopIteration as stop:
+            self.closed = str(stop.value)
+            return {**result, "next": None, "stopped": self.closed}
+        entry["next_parent_id"] = self.parent_id
+        return {**result, "next": {
+            "parent_id": self.parent_id, "replaces": entry["candidate_id"],
+            "note": f"This session continues. The reviewer rejected {entry['candidate_id']}, which used no candidate. "
+                    f"{self.candidate}/ still holds its files. Fix every reason in the review and submit again.",
+        }}
 
 
 def reset_candidate(research, parent_id: str) -> None:
@@ -302,6 +359,8 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
     ``submissions`` is how many candidates this one session may record: one
     by default, a larger number, or ``None`` for no limit of its own. Beyond
     one, ``advance()`` is called after each recording; see ``SubmissionRecorder``.
+    ``advance(keep=True)`` is called after a rejected draft that may be replaced,
+    and must then leave the candidate files alone.
     ``candidate`` is the container path the researcher edits, named in replies.
     ``probes`` is an ``ari.Probes`` whose probes the session may run.
     ``debug`` is an ``ari.Debug``; with ``workspace=True`` the workspace is saved before and after the session.
@@ -329,15 +388,15 @@ def propose(research, agent, prompt: str, *, parent_id: str, repeats: int, ledge
             f"and `/previous-attempts/{number}/failure.json` for its ending."
             for number, _ in enumerate(previous, 1)
         )
-        prompt += ("\n\nEarlier researcher attempts for this same proposal ended without a "
-                   "candidate. Their saved logs are available as read-only files:\n"
+        prompt += ("\n\nEarlier attempts at this same proposal ended without a candidate. "
+                   "Their saved logs are available as read-only files:\n"
                    f"{paths}\nRead the relevant steps before continuing. Your editable candidate "
-                   "starts from the controller-selected parent, not from an earlier draft.\n")
+                   "is a fresh copy of your starting version. It does not include changes from earlier attempts.\n")
     if draft and draft.get("path"):
         draft_path = research.root / draft["path"]
         if digest(snapshot(draft_path)) != draft["sha256"]:
             raise ValueError(f"Saved failed researcher draft changed: {draft_path}")
-        prompt += ("The previous draft is read-only at `/previous-draft/`. Use its changes "
+        prompt += ("The latest attempt's draft is read-only at `/previous-draft/`. Use its changes "
                    "only if they are useful.\n")
     key = ledger.start("researcher", str(research.output))
     invocation = uuid4().hex

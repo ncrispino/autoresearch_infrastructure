@@ -22,11 +22,14 @@ from .workspace_debug import Debug
 
 _LIMITS = {
     "candidates": "max_candidates",
+    "reviewer_replacements": "reviewer_replacements",
     "evaluations": "max_evaluations",
     "repeats": "selection_repeats",
     "parallel": "parallel_evaluations",
+    "evaluation_attempts": "evaluation_attempts",
 }
 _TIMEOUTS = ("override_timeout_sec", "override_setup_timeout_sec", "max_timeout_sec")
+_RESEARCHER_ATTEMPTS = 3  # [researcher] max_attempts
 # [review] keys and their defaults. ``verdict_retries`` matches review.VERDICT_RETRIES.
 _REVIEW = {"verdict_retries": 2, "rejected_baseline": "stop", "trust_seed": False}
 
@@ -54,7 +57,7 @@ class Task:
         the starting files itself. The reviewer judges each rule. A ``Path``
         names a Markdown file to read.
 
-    Four optional parts refine these:
+    Five optional parts refine these:
 
     ``validity``
         ``(candidate, ValidityContext) -> Validity``. Rules that code can decide
@@ -76,6 +79,12 @@ class Task:
         An ``ari.ExpectedEvidence(files=32, file_mb=3.5)``: about what one
         evaluation saves. ``ari check`` compares it with the ``[files]`` limits
         and warns before anything is paid for. It limits nothing itself.
+
+    ``retry``
+        ``(EvaluationAttempt) -> "final" | "retry" | "pause"``. What follows an
+        evaluation attempt without a finished measurement. ARI keeps the attempts
+        and their limit, ``evaluation_attempts`` under ``[limits]``. A finished
+        measurement is always final, a zero included.
 
     Five more change what the researcher is given or where agents run. Their
     defaults reproduce the standard run:
@@ -129,6 +138,7 @@ class Task:
     instruction_split: dict | None = None
     probes: dict[str, Probe | Callable] = field(default_factory=dict)
     expected_evidence: ExpectedEvidence | None = None
+    retry: Callable | None = None
 
     def __post_init__(self):
         if isinstance(self.instructions, str):
@@ -173,12 +183,18 @@ class RunSettings:
     ``[limits]``
         ``candidates`` and ``evaluations`` this run may use, ``repeats`` of each
         case per candidate, and ``parallel`` evaluations at a time.
+        ``reviewer_replacements`` is how many drafts the reviewer rejected may be
+        replaced without using up a candidate. It defaults to ``candidates``
+        when a reviewer is on; 0 counts every draft.
+        ``evaluation_attempts``, 1 by default, is how many attempts one evaluation
+        may take when the task's ``retry`` function calls its failures retryable.
         ``evaluations`` defaults to ``"unlimited"``: counted, without a limit.
     ``[researcher]``
         The Harbor agent that proposes candidates. Leave it out to propose them
-        yourself. ``max_attempts`` is how many finished sessions one proposal may
-        take when they submit nothing; each retry can read the earlier ones.
-        Without it, a failed session is not carried into the next one.
+        yourself. ``max_attempts``, 3 by default, is how many finished sessions one
+        proposal may take when they submit nothing; each retry can read the
+        earlier ones. With 1 nothing is retried: a failed session leaves nothing
+        for the next one, and the run goes on.
     ``[reviewer]``
         The Harbor agent that judges each candidate against the instructions.
         It defaults to the researcher's agent. Write ``reviewer = false`` to turn
@@ -215,9 +231,8 @@ class RunSettings:
         options. See ``ari.Sandbox``.
 
     Agent starts follow from the limits: at most one reviewer start for each
-    candidate, and up to ``researcher_attempts`` starts for each possible
-    proposal except the baseline when configured. Without that setting,
-    researcher starts keep the legacy candidate-derived budget.
+    saved candidate, and up to ``researcher_attempts`` researcher starts for each
+    candidate except the baseline, and for each replacement used.
     """
 
     limits: Limits = Limits()
@@ -230,7 +245,7 @@ class RunSettings:
     probes: dict = field(default_factory=dict)
     files: FileLimits = FileLimits()
     debug: Debug = Debug()
-    researcher_attempts: int | None = None
+    researcher_attempts: int = _RESEARCHER_ATTEMPTS
 
     @classmethod
     def load(cls, path: Path) -> RunSettings:
@@ -248,15 +263,14 @@ class RunSettings:
         fields = {_LIMITS[name]: value for name, value in limits.items()}
         if "selection_repeats" in fields:
             fields["max_repeats"] = fields["selection_repeats"]
-        researcher_attempts = None
+        researcher_attempts = _RESEARCHER_ATTEMPTS
         researcher = None
         if "researcher" in data:
             raw_researcher = data["researcher"]
             if not isinstance(raw_researcher, dict):
                 raise ValueError("[researcher] must be a table of Harbor agent settings")
-            researcher_attempts = raw_researcher.get("max_attempts")
-            if (researcher_attempts is not None
-                    and (type(researcher_attempts) is not int or researcher_attempts < 1)):
+            researcher_attempts = raw_researcher.get("max_attempts", researcher_attempts)
+            if type(researcher_attempts) is not int or researcher_attempts < 1:
                 raise ValueError("[researcher] max_attempts must be a positive integer")
             researcher = _agent({key: value for key, value in raw_researcher.items()
                                  if key != "max_attempts"}, "researcher")
@@ -274,6 +288,12 @@ class RunSettings:
             raise ValueError("The reviewer defaults to the researcher's agent, whose timeout is over the "
                              "reviewer's 7200 seconds. Add a [reviewer] table with its own timeout")
         review = _review(data.get("review", {}), reviewer)
+        # A draft the reviewer rejects was never measured, so by default it can be replaced.
+        if reviewer is not None:
+            fields.setdefault("reviewer_replacements", fields.get("max_candidates", Limits.max_candidates))
+        elif fields.get("reviewer_replacements"):
+            raise ValueError("[limits] reviewer_replacements replaces drafts a reviewer rejected, "
+                             "but review is turned off")
         baseline = data.get("baseline", True)
         if type(baseline) is not bool:
             raise ValueError("baseline must be true or false")
@@ -294,14 +314,23 @@ class RunSettings:
     @property
     def starts(self) -> dict[str, int]:
         """The most agent starts this run may make, by kind. A failed start still counts."""
-        starts = {}
+        starts, replacements = {}, self.limits.reviewer_replacements
         if self.researcher:
-            starts["researcher"] = (self.limits.max_candidates - self.baseline) * (self.researcher_attempts or 1)
+            starts["researcher"] = self.researcher_starts(replacements)
         if self.reviewer:
-            starts["reviewer"] = self.limits.max_candidates
+            starts["reviewer"] = self.limits.max_candidates + replacements
             if self.review["verdict_retries"]:
-                starts["reviewer_retry"] = self.limits.max_candidates * self.review["verdict_retries"]
+                starts["reviewer_retry"] = starts["reviewer"] * self.review["verdict_retries"]
         return starts
+
+    def researcher_starts(self, replaced: int) -> int:
+        """The researcher starts allowed once ``replaced`` rejected drafts were replaced.
+
+        A session replaces its own draft, but one may end before it does. The
+        replacement then needs a start of its own, which only a replacement
+        that was really granted allows.
+        """
+        return (self.limits.max_candidates - self.baseline + replaced) * self.researcher_attempts
 
     def identity(self) -> dict:
         return asdict(self)

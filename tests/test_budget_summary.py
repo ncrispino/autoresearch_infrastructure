@@ -51,7 +51,9 @@ def test_summary_reports_cases_repeats_baseline_and_failed_starts(tmp_path):
         before = research.budget_summary()
         assert before["cases_per_repeat"] == 2 and before["selection_repeats"] == 2
         assert before["max_repeats"] == 3 and before["evaluations_for_selection"] == 4
-        assert before["candidates"] == {"limit": 3, "used": 0, "remaining": 3, "including_baseline": True}
+        assert before["candidates"] == {"limit": 3, "used": 0, "remaining": 3, "including_baseline": True,
+                                        "saved": 0, "reviewer_rejections": 0,
+                                        "replacements": {"limit": 0, "used": 0, "remaining": 0}}
         assert before["shared_budgets"][0]["starts"]["solver_trial"] == {"limit": 8, "used": 0, "remaining": 8}
         result = research.record_candidate()
         assert result["evidence"]["evaluation"] == "incomplete"

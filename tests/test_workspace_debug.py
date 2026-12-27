@@ -19,6 +19,10 @@ IMAGE = "sha256:" + "0" * 64
 StandIn = runpy.run_path(str(EXAMPLE / "rehearse.py"))["StandIn"]
 
 
+def one_attempt(text):
+    return text.replace('name = "codex"', 'max_attempts = 1\nname = "codex"', 1)
+
+
 def rehearse(tmp_path, agent=None, *, change=lambda text: text, name="run"):
     config = tmp_path / f"{name}.toml"
     config.write_text(change((EXAMPLE / "run.toml").read_text()))
@@ -84,7 +88,7 @@ def test_a_failed_round_is_saved_with_what_it_left(tmp_path):
         (workspace / "half-done.txt").write_text("so far")
         raise RuntimeError("fixture failure")
 
-    summary, research = rehearse(tmp_path, Edits(fail, lambda workspace: None))
+    summary, research = rehearse(tmp_path, Edits(fail, lambda workspace: None), change=one_attempt)
     assert [item["status"] for item in summary["proposals"]] == ["failed", "completed"]
     first = workspace_debug.rounds(research.root)[0]
     assert first["status"] == "failed" and first["changes"]["added"] == ["half-done.txt"]
@@ -189,7 +193,7 @@ def test_changes_are_right_beyond_the_listing_limit_and_for_odd_names(tmp_path, 
         (workspace / "z/empty").touch()
         (workspace / "z" / b"bad\xff.txt".decode("utf-8", "surrogateescape")).write_text("odd")
 
-    _, research = rehearse(tmp_path, Edits(fill, edit))
+    _, research = rehearse(tmp_path, Edits(fill, edit), change=one_attempt)
     record = workspace_debug.rounds(research.root)[1]
     assert record["changes"] == {"added": ["z/a", "z/bad\\xff.txt", "z/empty"], "changed": ["z/f9"], "deleted": []}
     assert {"z/a", "z/f9", "z/empty"} <= set(record["end"]["files"]) and len(record["end"]["files"]) == 6

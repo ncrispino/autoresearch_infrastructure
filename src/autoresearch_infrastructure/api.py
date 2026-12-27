@@ -268,6 +268,11 @@ class Limits:
 
     ``max_candidates``
         Candidates that may be saved, including the baseline.
+    ``reviewer_replacements``
+        How many saved candidates a reviewer rejected may be replaced, so that they
+        do not use up ``max_candidates``. At most ``max_candidates`` plus this many
+        are saved. The default, 0, counts every candidate. ``ari run`` sets it
+        from ``[limits]``, where the default is the number of candidates.
     ``max_evaluations``
         Evaluations that may start. The default, ``"unlimited"``, counts them
         without a limit, since candidates and repeats already bound the work. A
@@ -278,6 +283,9 @@ class Limits:
         Complete repeats a candidate needs before it can be selected.
     ``parallel_evaluations``
         Evaluations of one candidate that may run at the same time.
+    ``evaluation_attempts``
+        Attempts one evaluation may take when the task's ``retry`` function calls
+        its failures retryable. The default, 1, retries nothing.
     """
 
     max_evaluations: int | str = UNLIMITED
@@ -285,10 +293,14 @@ class Limits:
     max_repeats: int = 3
     selection_repeats: int = 1
     parallel_evaluations: int = 1
+    evaluation_attempts: int = 1
+    reviewer_replacements: int = 0
 
     def __post_init__(self):
+        if type(self.reviewer_replacements) is not int or self.reviewer_replacements < 0:
+            raise ValueError("The limit on reviewer replacements must be a nonnegative integer")
         if any(type(v) is not int or v < 1 for name, v in asdict(self).items()
-               if name != "max_evaluations" or v != UNLIMITED):
+               if name != "reviewer_replacements" and (name != "max_evaluations" or v != UNLIMITED)):
             raise ValueError('Limits must be positive integers; only the evaluation limit may be "unlimited"')
         if self.selection_repeats > self.max_repeats or self.parallel_evaluations > 128:
             raise ValueError("Invalid repeat or parallel limit")
@@ -343,6 +355,7 @@ class EvaluationContext:
     researchers may inspect, such as plots or logs. ``private_artifacts`` is a
     separate trusted directory that is sealed with the result but never mounted
     in researcher history. Direct callers may omit it for compatibility.
+    ``attempt`` counts the tries at this evaluation, from 1.
     """
 
     task: str
@@ -352,6 +365,37 @@ class EvaluationContext:
     contract_hash: str
     artifacts: Path
     private_artifacts: Path | None = None
+    attempt: int = field(default=1, kw_only=True)
+
+
+RETRY_DECISIONS = ("final", "retry", "pause")
+
+
+@dataclass(frozen=True)
+class EvaluationAttempt:
+    """One attempt at an evaluation that gave no finished measurement, for a task's ``retry`` function.
+
+    ``outcome`` is ``"error"`` when the evaluator raised, ``"not_completed"``
+    when it returned ``completed=False``, and ``"interrupted"`` when the
+    controller stopped before the attempt's result was saved. ``error`` and ``message``
+    are the exception's class name and text. ``metadata`` is what the evaluator
+    returned with ``completed=False``. Everything here is read from saved state,
+    so a resumed run asks about the same facts. The two directories hold what the
+    evaluator wrote; after an interruption they may be partial or missing.
+    """
+
+    candidate_id: str
+    task: str
+    condition: str
+    repeat: int
+    number: int
+    outcome: str
+    error: str | None
+    message: str | None
+    metadata: dict
+    candidate_hash: str
+    artifacts: Path
+    private_artifacts: Path
 
 
 def _private_artifacts_path(result_path: Path) -> Path:
@@ -421,6 +465,7 @@ class FunctionEvaluator:
         context = EvaluationContext(
             task, condition, repeat, source_hash, contract_hash,
             artifacts, private_artifacts,
+            attempt=int(result_path.parent.name.rpartition("-")[2]),
         )
         value = self.function(candidate, context)
         if not isinstance(value, Evaluation) or type(value.completed) is not bool:

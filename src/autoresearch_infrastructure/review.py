@@ -26,8 +26,8 @@ something passes, because nothing in the candidate can break it: cite /review/ca
 Summarize your findings in reasons. If anything is uncertain or \
 unsupported, mark that check fail. Set verdict to valid only if every check passes; otherwise \
 use invalid. Save the completed JSON to /workspace/validity/verdict.json with no extra fields.
-The assignment context contains trusted controller facts. Do not require benchmark copies \
-when their freezing is established by the controller.
+The assignment context contains trusted facts. Do not require benchmark copies \
+when it establishes that they are frozen.
 If the context has a task_specification, it is the exact text the candidate's author was given. \
 Read it to understand what each criterion refers to. It adds no criteria: do not fail a candidate \
 for a low score or for anything the specification says outside the listed criteria. If a criterion \

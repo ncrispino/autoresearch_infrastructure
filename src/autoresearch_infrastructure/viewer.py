@@ -20,6 +20,14 @@ from urllib.parse import quote
 from autoresearch_infrastructure import workspace_debug
 from autoresearch_infrastructure.file_limits import size as size_text
 from autoresearch_infrastructure.ledger import UNLIMITED
+from autoresearch_infrastructure.lifecycle import (
+    candidate_budget,
+    evaluation_counts,
+    fully_measured,
+    reviewer_rejections,
+    unfinished_reasons,
+    unfinished_text,
+)
 from autoresearch_infrastructure.persistence import digest
 from autoresearch_infrastructure.source_tree import diff_trees, snapshot
 from autoresearch_infrastructure.traces import atif_media_names
@@ -872,6 +880,8 @@ def _trial_starts(output: Path, cells: dict, jobs: Path, warnings: list[str]) ->
                     "result": trial_start.get("result"),
                     "error": trial_start.get("error"),
                     **({"detail": trial_start["detail"]} if isinstance(trial_start.get("detail"), str) else {}),
+                    **{key: trial_start[key] for key in ("message", "decision", "decided_by", "retry_error")
+                       if isinstance(trial_start.get(key), str)},
                     "started_at": _timestamp(trial_start.get("started_at")),
                     "finished_at": _timestamp(trial_start.get("finished_at")),
                     "trajectory": observation,
@@ -995,6 +1005,21 @@ def _mark_sealed(output: Path, records: list[dict]) -> None:
                     attempt["sealed_recorded"] = True
 
 
+def _candidate_budget(state: dict, session: dict, warnings: list[str]) -> tuple[dict | None, set[str]]:
+    """The run's candidate slots and the rejected drafts that used none. None when it replaces no drafts."""
+    config = state.get("config") if isinstance(state.get("config"), dict) else {}
+    limit, replacements = config.get("max_candidates"), config.get("reviewer_replacements")
+    if type(limit) is not int or type(replacements) is not int or replacements < 1:
+        return None, set()
+    baseline = "template" not in (session.get("spec") or {})
+    try:
+        return (candidate_budget(session, limit=limit, replacements=replacements, baseline=baseline),
+                set(reviewer_rejections(session, baseline=baseline)[:replacements]))
+    except (AttributeError, KeyError, TypeError):
+        warnings.append("The run's replaced drafts could not be counted, because its records are malformed")
+        return None, set()
+
+
 def _evidence_records(
     output: Path,
     evidence: dict,
@@ -1024,10 +1049,25 @@ def _evidence_records(
                     metadata_path = attempts[-1]
             validator = _metadata(metadata_path, jobs, warnings)
         validity = record.get("validity") if isinstance(record.get("validity"), dict) else {}
+        evaluation, counts = record.get("evaluation"), {}
+        if evaluation in ("completed", "incomplete") and not fully_measured(record):
+            # An average over unfinished evaluations is not a measurement, so the page never gets one.
+            # Runs saved by earlier versions hold such averages.
+            evaluation = "incomplete"
+            record = {**record, "metrics": {}, "score": None, "objective": None, "objective_metrics": []}
+            finished, scheduled = evaluation_counts(record)
+            if finished < scheduled:
+                counts = {"finished_evaluations": finished, "scheduled_evaluations": scheduled,
+                          "unfinished_text": unfinished_text(record)}
+            reasons = unfinished_reasons(record)
+            for cell in cells:
+                if cell["key"] in reasons:
+                    cell["reason"] = reasons[cell["key"]]
         records.append(
             {
                 "contract": contract,
-                "evaluation": record.get("evaluation"),
+                "evaluation": evaluation,
+                **counts,
                 "validity": validity.get("verdict"),
                 "validity_reasons": validity.get("reasons", []),
                 "validity_checks": validity.get("checks", []),
@@ -1228,6 +1268,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
             raw_candidates = {}
             warnings.append(f"Session {session_id} has malformed candidates")
         active_contract = session.get("contract_hash")
+        budget, replaced = _candidate_budget(state, session, warnings)
         approach_counts: dict[str, int] = {}
         for candidate in raw_candidates.values():
             if not isinstance(candidate, dict):
@@ -1242,7 +1283,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                 and isinstance(record, dict)
                 and isinstance(validity, dict)
                 and validity.get("verdict") == "valid"
-                and record.get("evaluation") == "completed"
+                and fully_measured(record)
             ):
                 approach_counts[approach] = approach_counts.get(approach, 0) + 1
         ordered_candidates = sorted(
@@ -1309,6 +1350,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                     "parent_id": candidate.get("parent_id"),
                     "status": candidate.get("status"),
                     "imported": candidate_id in imported,
+                    "replaced": candidate_id in replaced,
                     "proposal": proposal if isinstance(proposal, dict) else None,
                     "completed_valid_for_approach": approach_counts.get(approach, 0),
                     "created_at": _timestamp(candidate.get("created_at")),
@@ -1355,6 +1397,7 @@ def _build_index(output: Path, partial_evidence: Path | None) -> dict:
                 "selected": session.get("selected", {}),
                 "contract_hash": session.get("contract_hash"),
                 "new_proposals": session.get("new_proposals", 0),
+                "candidate_budget": budget,
                 "valid_evaluated": session.get("valid_evaluated", 0),
                 "inputs": {
                     "opponent_hash": spec.get("opponent_hash"),

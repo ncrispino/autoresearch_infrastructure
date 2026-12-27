@@ -96,7 +96,7 @@ def test_incomplete_return_does_not_advertise_measured_cells_or_replace_complete
         (research.workspace / "value").write_text("incomplete")
         result = research.record_candidate()
         assert result["evidence"]["task_completed"] is False
-        assert result["evidence"]["metrics"] == {"error": 99}
+        assert result["evidence"]["metrics"] is None
         assert result["selected"] == baseline["candidate_id"]
         assert "measured" not in [event["stage"] for event in events]
         assert [event["stage"] for event in events[-2:]] == ["evaluation_incomplete", "incomplete"]

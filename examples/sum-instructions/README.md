@@ -80,7 +80,7 @@ ari check examples/sum-instructions --image <agent-image-id> --output runs/sum-i
 # Record and evaluate the current workspace: one reviewer start and one solver trial.
 ari record examples/sum-instructions --image <agent-image-id> --output runs/sum-instructions
 
-# Or let researchers propose: up to two researcher starts, three reviews and three trials.
+# Or let researchers propose: normally two researcher starts, three reviews and three trials.
 ari run examples/sum-instructions --image <agent-image-id> --output runs/sum-instructions
 ```
 
