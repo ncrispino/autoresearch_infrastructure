@@ -101,3 +101,42 @@ ari.Task(..., probes={"quick": ari.Probe(quick, "Score two easy cases.", limit=5
 
 The [reference](../../../reference.md#probes)
 has every field.
+
+### Explore before building a candidate
+
+Many tasks need no probe. When building a complete candidate is the costly part, one
+option is a probe around the first decision the researcher needs to make. A score may be unnecessary.
+For example, suppose the task is to speed up a library's catalog search, and a full
+evaluation builds an index of every book. A probe could take a few searches from the
+researcher, run them on a small sample of the catalog and return the time spent in
+each step. The researcher can see where the time goes before writing a new index.
+
+If you add one, give the researcher a reason to use it and a way to interpret the result.
+For this task, the Objective could include this advice.
+
+> Try a few different kinds of searches, such as a title, an author and a common
+> word. Find the step that takes the most time before you change anything.
+> Come back to the probe if later scores stop changing or surprise you.
+
+These observations suggest different next steps.
+
+| What the probe shows | What to try next |
+| --- | --- |
+| Most of the time goes to reading records | Try reading fewer records for each search. |
+| Most of the time goes to sorting the matches | Try keeping only the best matches while searching. |
+| Every search is fast on the sample | The sample may be too small to show the problem. Try a search that matches many books. |
+
+Keep this advice optional. A probe limit is a ceiling. If the researcher
+already has a promising idea, it can submit directly. A faster probe earns no
+credit by itself. Only the full evaluation counts.
+
+#### Probe limits and costs
+
+A probe can run any code the task needs, from a file check to a simulation or an
+agent. ARI tracks how often each probe is used and applies its limit. What the
+probe does inside is up to the task. If it uses something paid, such as a model
+API, tell the user before they approve the run.
+
+Do not write limits into the Objective. ARI fills each probe's limit into the
+researcher's prompt from the task and `[probes]` in `run.toml`, and `ari check`
+prints the same limits for the user.

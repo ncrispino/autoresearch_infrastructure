@@ -17,7 +17,7 @@ user's explicit approval of the budget. `ari check` is free and starts nothing.
 | Term | Meaning |
 | --- | --- |
 | task | The optimization problem, in four parts: the starting files, the instructions, the objective and the evaluator. A `task.py` file defines it. |
-| instructions | One text for the researcher. It has two sections: Objective (which files to change and which metric should move) and Constraints (the Rules a candidate must obey, and what the Environment enforces regardless). The researcher is given it, and the reviewer judges each candidate against it. |
+| instructions | One text for the researcher. It has two sections: Objective (the work, why it matters, which files to change and how the result is measured) and Constraints (the Rules a candidate must obey, and what the Environment enforces regardless). The researcher is given it, and the reviewer judges each candidate against it. |
 | run settings | The `run.toml` file: limits and agents. |
 | candidate | One saved version of the editable files. The baseline is the unchanged starting files, saved as `candidate-0001`. |
 | researcher | The agent that proposes candidates. |
@@ -56,6 +56,25 @@ missing dataset. Propose defaults for the rest and state them.
 
 ## Design a new task
 
+Write the Objective for a researcher who has never seen your conversation.
+Lead with the input, the work to deliver and why it matters to the user.
+Explain the decision in ordinary language before introducing the terms in
+the score. If the metric is unfamiliar, an example of two drafts and which one
+wins can help. A familiar goal, such as making a program faster, may need only a
+few sentences. Use this as guidance and fit it to the task.
+See the [before and after example](references/task-integration.md#write-for-someone-seeing-the-problem-for-the-first-time).
+
+Read the assembled prompt once from the researcher's point of view. Make
+clear who does what. Keep only the advice that applies to this assignment.
+
+Most tasks need one objective. If the goal seems to have several parts, first look for
+[one metric that captures it](references/task-integration.md#when-a-goal-has-several-parts).
+
+Keep the Rules to conditions that would justify rejecting a candidate. Search
+advice fits in the Objective, and long examples can go in the context. If trying ideas
+cheaply would help before building a full candidate, consider letting the researcher
+[explore them with probes](references/low-fidelity.md#explore-before-building-a-candidate).
+
 When the task already exists somewhere else, as a benchmark task or a written
 description, follow [Break an existing task down](references/importing-tasks.md).
 It gives the method for sorting a source task into ARI's parts and three worked
@@ -67,7 +86,7 @@ and a grader, and a short `task.py` beside it that calls
 
 | Part | Where it goes | Write down |
 | --- | --- | --- |
-| Objective | `instruction.md` | Which files in `/workspace/candidate` change, what form they take, which number should move and how it is measured. Name other files, such as data, by absolute path outside `/workspace`: a deliverable that reads `../data` finds different things in the researcher's container and the grader's. |
+| Objective | `instruction.md` | What the work is and why it matters to the user. Which files in `/workspace/candidate` change, what form they take, which number should move and how it is measured. Name other files, such as data, by absolute path outside `/workspace`: a deliverable that reads `../data` finds different things in the researcher's container and the grader's. |
 | Starting files | `environment/candidate/`, copied by the Dockerfile to `/workspace/candidate` | The unimproved deliverable. Unchanged, it is the baseline. |
 | Container | `environment/Dockerfile` | What the researcher needs beside the deliverable: data, tools. Pin `FROM` by digest. Nothing of the grader. |
 | Grader | A script in `tests/` | It reads `/workspace/candidate`, and writes one number to `/logs/verifier/reward.txt` or several to `reward.json`. Name every fixed input it uses. |
@@ -87,7 +106,7 @@ four parts and several optional ones:
 | `Task` part | Write down |
 | --- | --- |
 | `seed` | The directory of starting files to improve. Unchanged, they are the baseline. If they are only a scaffold with nothing to measure yet, write `baseline = false` at the top of `run.toml`. |
-| `instructions` | Two sections: Objective, then Constraints with its Rules and Environment lists. Write every rule under Rules; the reviewer checks each one separately. ARI adds the metric, its direction and the starting files itself. Optional advice comes last. |
+| `instructions` | Two sections: Objective, then Constraints with its Rules and Environment lists. Write every rule under Rules; the reviewer checks each one separately. ARI adds the metric, its direction and the starting files itself. Optional advice goes at the end of the Objective. |
 | `objective` | The metric that measures the goal and whether higher or lower is better. Name any tie-breaker and any other metric the evaluator records. |
 | `evaluator` | The trusted code that measures one candidate, and every fixed input it uses: data, models, versions. |
 | `validity` (optional) | The constraints a function can decide exactly: file names, schema, value ranges. |
@@ -179,7 +198,9 @@ credentials are passed.
   objective's `target`, which also stops the run once one candidate meets it.
 - To let the researcher try unfinished work on something cheap before it submits, give
   the task [probes](references/low-fidelity.md#probe-before-submitting). Tell the user that
-  runs with probes must not be compared by their number of evaluations.
+  runs with probes must not be compared by their number of evaluations. If a probe
+  uses something paid, say so before asking for approval. See
+  [probe limits and costs](references/low-fidelity.md#probe-limits-and-costs).
 - To test a result on cases the researcher never saw, plan a second run. See
   [Screen and confirm](references/low-fidelity.md).
 

@@ -27,7 +27,7 @@ The instructions have two sections.
 
 | Section | Answers | Read by |
 | --- | --- | --- |
-| Objective | Which files change and what form must they take? Which metric should move, in which direction, and how is a run measured? | Researcher |
+| Objective | What is the work and why does it matter? Which files change and what form must they take? Which metric should move, in which direction, and how is a run measured? | Researcher |
 | Constraints: Rules | What must a candidate do or not do, that only its author can choose to obey? | Researcher, and the reviewer judges these |
 | Constraints: Environment | What does the sandbox enforce or provide, whatever the researcher does? | Researcher |
 
