@@ -61,6 +61,17 @@ OBJECTIVE = ari.Objective(
 ARI averages each metric over all cases and repeats, then ranks candidates by
 the score of those averages.
 
+### When a goal has several parts
+
+Start by looking for one metric that measures what the user wants. It can combine
+measurements, for example as a weighted average. A tie-breaker or a bound often covers a secondary goal or a hard limit.
+If the parts keep pulling against each other, the metric may be missing what the user cares
+about, so revisit it before splitting the task.
+
+Separate searches are an option when the parts are different deliverables that
+can be judged on their own. They need separate budgets, and someone has to check that
+the results work together.
+
 ## The evaluator
 
 The evaluator is trusted code that measures one saved candidate on one case.
@@ -134,12 +145,11 @@ the researcher never saw, see [Screen and confirm](low-fidelity.md).
 
 Write the instructions in two sections.
 
-- **Objective** says which files to change, which metric should move and in
-  which direction, and how a run is measured. A suggestion about approach can
-  close it.
-- **Constraints** has two lists. **Rules** are what a candidate must and must not
-  do; the reviewer judges these. **Environment** is what the sandbox enforces
-  whatever the researcher does.
+- **Objective** describes the work, why it matters and how it is measured.
+  A suggestion about approach can close it.
+- **Constraints** has two lists. **Rules** are conditions the reviewer can
+  use to reject a candidate. **Environment** describes what the sandbox
+  enforces regardless of the researcher's choices.
 
 [cpu-llm-decode-throughput.md](import-examples/cpu-llm-decode-throughput.md)
 is a complete example. The same three things can be given in Python as
@@ -157,6 +167,56 @@ every researcher.
 The researcher can read everything in `context` and in the starting files. Keep
 graders, expected answers and credentials out of both. Telling the
 researcher not to read a file does not prevent it.
+
+### Write for someone seeing the problem for the first time
+
+Assume the researcher has never seen the conversation where you designed
+the experiment. Open the Objective with what they have, what to produce and what
+would make it useful. Include the key fact they need to understand the job
+even if the full source is available in a file. Explain a term before using
+its short name.
+
+For example, this opening assumes the reader already knows the system.
+
+> Improve `search.py`. Minimize p95 on the replay set. Keep results identical.
+
+Here is the same assignment with the user and the problem first.
+
+> You're given the search program for a public library's catalog. Most searches
+> finish quickly, but some take several seconds, and visitors at the front desk
+> give up waiting. Make the slow searches faster by editing `search.py`.
+>
+> We run a fixed list of real searches and time each one. The score is the
+> 95th percentile time (p95): 95 out of 100 searches finish at least this fast.
+> Every search must still return the same books in the same order.
+
+Take the approach from this example, not its structure. A simple task may need
+only two or three sentences.
+
+### Explain how to interpret the result
+
+If it is not obvious how the score ranks candidates, show a choice between two
+drafts. In the example above, suppose one draft averages 40 ms with a p95 of
+900 ms, and another averages 60 ms with a p95 of 200 ms. The second draft wins,
+because the score looks at the slow searches and not at the average.
+
+Where you can, explain what a researcher can learn from a disappointing result.
+In the same example, if the average improves and p95 does not, the change helped
+searches that were already fast. Look at which searches are still slow and what
+they have in common.
+
+### Check the assembled prompt
+
+Read the first message as the researcher will see it, including text ARI
+adds. To get it without starting a researcher,
+[rehearse the task](workspace.md#rehearse-without-a-model) and open a `prompt.md`
+under `<run-directory>/research/sessions/research/agent/inputs/`.
+`ari instructions --rendered` prints only the task's own instructions.
+
+Check that the reader can identify the first useful action, explain why
+one draft beats another and distinguish a rejected draft from a low score.
+Replace strings of questions with direct guidance. Remove advice for other
+assignments and any duplicate instructions that disagree about the same step.
 
 ## Fixed inputs
 
