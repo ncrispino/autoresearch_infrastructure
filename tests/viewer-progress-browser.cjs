@@ -79,7 +79,18 @@ const html = fs.readFileSync(process.argv[2], "utf8");
     assert.match(await page.locator("#detail").innerText(), /candidate-0007/);
     assert.match(await page.locator("#detail").innerText(), /Feasible\s+no\b/);
     await page.locator('#proposal-outcomes button[data-candidate="candidate-0003"]').click();
-    assert.match(await page.locator("#detail").innerText(), /invalid/i);
+    assert.match(await page.locator("#detail").innerText(), /rejected/i);
+    // A rejection says why nothing was measured; a candidate the run is working on says so.
+    const status = id => page.locator(`#candidate-list [data-row="${id}"] [data-name=Status]`).innerText();
+    assert.match(await status("candidate-0003"), /Rejected\s+so not evaluated/);
+    assert.match(await page.locator("#detail").innerText(), /Not evaluated · a rejected candidate is not evaluated/);
+    assert.match(await status("candidate-0004"), /No verdict/);
+    for (const [activity, word] of [["checking", "Being checked"], ["waiting", "Waiting to be evaluated"],
+      ["evaluating", "Being evaluated"]]) {
+      await page.evaluate(value => { data.sessions[0].candidates[3].activity = value; showSession(); }, activity);
+      assert.equal((await status("candidate-0004")).trim().replace(/\s+/g, " "), "… " + word);
+    }
+    await page.evaluate(() => { data.sessions[0].candidates[3].activity = null; showSession(); });
     await page.locator("#progress-axis").selectOption("time");
     assert.deepEqual(await ids(page), ["candidate-0001", "candidate-0002", "candidate-0007"]);
     assert.match(await page.locator("#progress").innerText(), /timestamp/i);

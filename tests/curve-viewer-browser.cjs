@@ -46,7 +46,7 @@ const path = require("path");
 
     await page.getByRole("button", { name: summary.invalid, exact: true }).click();
     const detail = await page.locator("#detail").innerText();
-    if (!/invalid/i.test(detail) || !detail.includes("between -10 and 10"))
+    if (!/rejected/i.test(detail) || !detail.includes("between -10 and 10"))
       throw Error("The invalid candidate's actual reason is missing");
     if (await page.locator("figure.artifact-preview img").count())
       throw Error("An invalid candidate must not have a measured curve");

@@ -2093,6 +2093,10 @@ best. When reading it, keep these in mind:
 
 - A candidate with no completed measurement is left out of the chart and never
   plotted as zero.
+- "Rejected" is a final verdict: the reviewer or the task's check found a broken rule,
+  so the candidate is not evaluated. The saved records call this verdict `invalid`.
+- While a run is going, the candidate it is working on is "Being checked", "Waiting to be
+  evaluated" or "Being evaluated". Once the run has stopped, the page no longer says so.
 - The validity counts exclude the baseline, if the run has one, and the valid percentage uses
   reviewed proposals only.
 - SVG, PNG and JPEG files that the evaluator saved in `context.artifacts` are
