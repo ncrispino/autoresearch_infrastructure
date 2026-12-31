@@ -75,6 +75,11 @@ advice fits in the Objective, and long examples can go in the context. If trying
 cheaply would help before building a full candidate, consider letting the researcher
 [explore them with probes](references/low-fidelity.md#explore-before-building-a-candidate).
 
+If the evaluator makes expensive, noisy model calls, consider
+[adding rollouts only for promising candidates](references/low-fidelity.md#spend-more-rollouts-on-promising-candidates).
+Agree on the first batch, the rule for spending more and the maximum number of
+solver calls before the search. Reserve fresh trials to check the winner.
+
 When the task already exists somewhere else, as a benchmark task or a written
 description, follow [Break an existing task down](references/importing-tasks.md).
 It gives the method for sorting a source task into ARI's parts and three worked

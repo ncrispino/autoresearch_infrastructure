@@ -81,6 +81,57 @@ count both panels in one ledger, build the two `Research` objects in Python with
 a shared `StartLedger`, as
 [`pilot.py`](../../../src/autoresearch_infrastructure/pilot.py) does.
 
+## Spend more rollouts on promising candidates
+
+Suppose each evaluation runs an LLM solver on one case. A rollout is one
+fresh attempt by the solver. Four successes in four attempts might be luck,
+but paying for eight attempts on every weak candidate can leave little
+budget for new ideas.
+
+Choose the rule for spending more before the search. For example, give each
+candidate four attempts. If it succeeds at least three times, run four more
+on the same saved files with the same inputs, solver settings and grader.
+Give the baseline all eight attempts regardless of its first score.
+Keep both batches and rank eligible candidates on all eight attempts.
+A candidate that goes from 4/4 to 1/4 scores 5/8. Wait for the second
+batch before stopping on a perfect score. Keep an incomplete batch out of
+selection and report why it stopped.
+
+A small first batch can also discard good candidates. Use fixed repeats if
+small differences matter or nearly every candidate advances. An extra batch
+can add latency even when the search uses fewer calls overall.
+
+### Choose how to run the extra attempts
+
+- **Fixed repeats.** In `ari run`, [`[limits] repeats`](../../../reference.md#repeats)
+  applies to every measured candidate. ARI does not decide which ones deserve more.
+- **Python search loop.** With [`Research`](../../../reference.md#add-repeats),
+  set `max_repeats=8` and `selection_repeats=8` in `ari.Limits`. Start with
+  `first = research.record_candidate(total_repeats=4)`. Your loop inspects
+  `first["evidence"]` and, for a candidate that advances, calls
+  `research.record_candidate(first["candidate_id"], total_repeats=8)`.
+  Eight is the total, so this adds four.
+- **Custom evaluator.** If one evaluation already runs several solver calls,
+  the evaluator can run both batches internally. Keep ARI repeats at one.
+  For example, if a candidate must clear a threshold on two models, try
+  the cheaper one first. Skip the second when the first falls short.
+  Record each batch and why you stopped. If a required comparison is missing,
+  [return an unfinished evaluation](task-integration.md#the-evaluator).
+  An unfinished baseline stops `ari run`, so measure the baseline in full.
+
+### Budget and confirm
+
+For 20 measured candidates including the baseline, the first batch costs
+80 calls. If five candidates including the baseline get the extra four,
+that makes 100 calls. Allow up to 160 if all advance. Multiply by the number
+of cases and solver conditions, then budget separately for retries and
+confirmation. Count calls inside a custom evaluator as well as ARI evaluations.
+
+Freeze the winner before checking it with fresh attempts. Keep those scores
+separate from both search batches. Repeating the same inputs tests whether
+the result holds across solver attempts. To check whether it holds on new
+inputs, use [separate cases](#choose-the-panels).
+
 ## Probe before submitting
 
 Two panels compare finished candidates. A probe is smaller: the researcher runs it
