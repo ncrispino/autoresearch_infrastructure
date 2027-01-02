@@ -139,7 +139,8 @@ every case. Use more than one repeat (`repeats` in the run settings' `[limits]`)
 when the measurement is noisy, as it is with a model-driven solver.
 
 With fixed repeats, every measured candidate gets the same budget. If most
-candidates fall well short, a custom evaluator or Python search loop can
+candidates fall well short, the designer may want to consider a custom evaluator
+or Python search loop that can
 [spend more rollouts on promising candidates](low-fidelity.md#spend-more-rollouts-on-promising-candidates).
 
 The researcher can study the results of these cases. To test a result on cases
